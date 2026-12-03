@@ -134,7 +134,13 @@ impl Analizador<'_> {
         let posicion = self.ver().posicion;
         let asigna_despues = matches!(
             self.ver_siguiente().tipo,
-            Tipo::Asignar | Tipo::MasIgual | Tipo::MenosIgual | Tipo::PorIgual | Tipo::EntreIgual
+            Tipo::Asignar
+                | Tipo::MasIgual
+                | Tipo::MenosIgual
+                | Tipo::PorIgual
+                | Tipo::EntreIgual
+                | Tipo::EntreEnteroIgual
+                | Tipo::ResiduoIgual
         );
         if palabra_reservada(&self.ver().tipo) && asigna_despues {
             return Err(Error::nuevo(
@@ -202,6 +208,8 @@ impl Analizador<'_> {
                     Tipo::MenosIgual => Some(Some(OperadorBinario::Resta)),
                     Tipo::PorIgual => Some(Some(OperadorBinario::Multiplicacion)),
                     Tipo::EntreIgual => Some(Some(OperadorBinario::Division)),
+                    Tipo::EntreEnteroIgual => Some(Some(OperadorBinario::DivisionEntera)),
+                    Tipo::ResiduoIgual => Some(Some(OperadorBinario::Residuo)),
                     _ => None,
                 };
                 if let Some(operador) = operador {
@@ -589,6 +597,8 @@ fn describir(tipo: &Tipo) -> String {
         Tipo::MenosIgual => "'-='",
         Tipo::PorIgual => "'*='",
         Tipo::EntreIgual => "'/='",
+        Tipo::EntreEnteroIgual => "'//='",
+        Tipo::ResiduoIgual => "'%='",
         Tipo::Mas => "'+'",
         Tipo::Menos => "'-'",
         Tipo::Por => "'*'",

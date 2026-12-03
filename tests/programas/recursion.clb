@@ -1,0 +1,13 @@
+función factorial(n: Entero) -> Entero:
+    si n <= 1:
+        regresa 1
+    regresa n * factorial(n - 1)
+
+función potencia(base: Decimal, exponente: Entero) -> Decimal:
+    si exponente == 0:
+        regresa 1
+    regresa base * potencia(base, exponente - 1)
+
+función principal():
+    imprimir(factorial(20))
+    imprimir(potencia(2, 10), potencia(0.5, 3))

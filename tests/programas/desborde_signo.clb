@@ -1,0 +1,3 @@
+función principal():
+    m = -9223372036854775807 - 1
+    imprimir(-m)

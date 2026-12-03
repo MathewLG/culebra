@@ -33,9 +33,10 @@ Culebra traduce tu programa a Rust y deja que el compilador de Rust lo convierta
 **Fase 1: núcleo del lenguaje.** Lo que ya funciona:
 
 - **Tipos:** `Entero` (64 bits), `Decimal`, `Texto` y `Booleano` (`verdadero`, `falso`).
-- **Variables:** se crean al asignarlas (`total = 0`) y conservan su tipo. También `+=`, `-=`, `*=` y `/=`.
+- **Variables:** se crean al asignarlas (`total = 0`) y conservan su tipo. También `+=`, `-=`, `*=`, `/=`, `//=` y `%=`.
 - **Funciones** con parámetros y tipo de regreso: `función suma(a: Entero, b: Entero) -> Entero:`.
 - **Control:** `si`, `sino si`, `sino`, `mientras`, `para i en rango(...)`, `romper` y `continuar`.
+- **Números** como en Python: `1_000`, `2.5`, `1e3`. Un `Decimal` se imprime igual que en Python (`0.1`, `1e+20`, `inf`).
 - **Operaciones** como en Python: `/` siempre da `Decimal`, `//` redondea hacia abajo y `%` toma el signo del divisor. Un `Entero` se convierte solo a `Decimal` cuando se mezclan.
 - **Textos** con expresiones entre llaves: `"tengo {edad} años"`, y `{{` para una llave literal.
 - **Funciones integradas:** `imprimir`, `texto`, `entero`, `decimal`, `longitud` y `rango`.
@@ -85,4 +86,21 @@ src/
   main.rs        la herramienta de línea de comandos
 ```
 
-Para correr las pruebas: `cargo test`. Las pruebas doradas viven en `tests/programas` (cada `.clb` con su `.salida` esperada) y `tests/errores` (cada `.clb` con el `.error` que debe mostrar). Para agregar un caso basta con crear los archivos.
+## Pruebas
+
+`cargo test` corre todo:
+
+- **Unitarias**, dentro de cada módulo de `src/`.
+- **Doradas:** `tests/programas` (cada `.clb` con su `.salida` esperada, y un `.error` si debe fallar al ejecutar) y `tests/errores` (cada `.clb` con el `.error` de compilación que debe mostrar). Para agregar un caso basta con crear los archivos.
+- **Programas al azar** (`tests/aleatorios.rs`): genera programas bien tipados, los compila con `rustc` y los ejecuta. Culebra debe aceptarlos, el Rust generado debe compilar y el programa debe terminar.
+- **Fuzzing** (`tests/sin_panico.rs`): daña al azar los programas de prueba y revisa que el compilador nunca truene y que el Rust de lo que acepta compile.
+
+Las dos últimas usan una semilla para que cualquier falla se pueda repetir:
+
+```
+CULEBRA_ALEATORIOS=500 cargo test --test aleatorios     # más programas
+CULEBRA_ITERACIONES=100000 cargo test --test sin_panico # más mutaciones
+CULEBRA_SEMILLA=42 cargo test --test aleatorios -- --nocapture  # repite un caso y lo muestra
+```
+
+Un caso que falla se guarda en `target/casos-fallidos`. En CI, además, se mide la cobertura.

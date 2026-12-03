@@ -53,6 +53,8 @@ fn main() -> ExitCode {
 fn traducir(archivo: &str) -> Result<String, String> {
     let fuente =
         fs::read_to_string(archivo).map_err(|e| format!("error: no pude leer {archivo}: {e}"))?;
+    // Los errores se muestran sobre el texto normalizado, para que la marca caiga en su columna.
+    let fuente = culebra::normalizar(&fuente);
     let nombre = Path::new(archivo)
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())

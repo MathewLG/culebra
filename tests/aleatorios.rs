@@ -1,0 +1,599 @@
+//! Genera programas de Culebra válidos al azar, los compila con rustc y los ejecuta.
+//!
+//! Cada programa está bien tipado por construcción, así que Culebra debe aceptarlo, el Rust
+//! que genere debe compilar y el ejecutable debe terminar: o con éxito, o con un error de
+//! ejecución en español (un desborde o una división entre cero son resultados válidos).
+//!
+//! Para que todo programa termine: las funciones solo llaman a funciones definidas antes
+//! (no hay recursión), los rangos son cortos y cada `mientras` es un contador que avanza
+//! al inicio de su cuerpo, de modo que un `continuar` no lo deja girando para siempre.
+//!
+//! `CULEBRA_ALEATORIOS` cambia cuántos programas se generan; `CULEBRA_SEMILLA` repite uno.
+
+mod comun;
+
+use std::fmt::Write;
+use std::time::Duration;
+
+use comun::Azar;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Tipo {
+    Entero,
+    Decimal,
+    Texto,
+    Booleano,
+}
+
+const TIPOS: [Tipo; 4] = [Tipo::Entero, Tipo::Decimal, Tipo::Texto, Tipo::Booleano];
+
+impl Tipo {
+    fn nombre(self) -> &'static str {
+        match self {
+            Tipo::Entero => "Entero",
+            Tipo::Decimal => "Decimal",
+            Tipo::Texto => "Texto",
+            Tipo::Booleano => "Booleano",
+        }
+    }
+}
+
+/// Nombres válidos en Culebra que chocan con algo de Rust o del código generado. El
+/// generador de Rust tiene que renombrarlos sin que el usuario lo note.
+const NOMBRES_PELIGROSOS: &[&str] = &[
+    "fn",
+    "match",
+    "loop",
+    "type",
+    "impl",
+    "struct",
+    "move",
+    "ref",
+    "self",
+    "Self",
+    "crate",
+    "super",
+    "async",
+    "await",
+    "dyn",
+    "box",
+    "main",
+    "Rc",
+    "cul_a",
+    "culebra_b",
+    "año",
+    "número",
+    "pingüino",
+    "_",
+    "_x",
+    "i64",
+    "String",
+    "println",
+    "panic",
+];
+
+struct Variable {
+    nombre: String,
+    tipo: Tipo,
+    /// Los contadores de los ciclos no se reasignan: así se garantiza que terminen.
+    fija: bool,
+}
+
+struct Firma {
+    nombre: String,
+    parametros: Vec<Tipo>,
+    retorno: Option<Tipo>,
+}
+
+struct Generador {
+    azar: Azar,
+    salida: String,
+    funciones: Vec<Firma>,
+    ambitos: Vec<Vec<Variable>>,
+    usados: Vec<String>,
+    contador: usize,
+    ciclos: usize,
+    retorno: Option<Tipo>,
+    /// Fuera de `principal` no se llama a funciones dentro de ciclos, para que el costo
+    /// total del programa no crezca de forma exponencial.
+    llamadas_en_ciclos: bool,
+    /// Solo algunos programas usan los valores extremos: casi cualquier operación con ellos
+    /// se desborda, y el resto del programa ya no se ejecutaría.
+    extremos: bool,
+}
+
+impl Generador {
+    fn nuevo(semilla: u64) -> Self {
+        let mut azar = Azar::nuevo(semilla);
+        let extremos = azar.probabilidad(20);
+        Generador {
+            azar,
+            extremos,
+            salida: String::new(),
+            funciones: Vec::new(),
+            ambitos: Vec::new(),
+            usados: Vec::new(),
+            contador: 0,
+            ciclos: 0,
+            retorno: None,
+            llamadas_en_ciclos: false,
+        }
+    }
+
+    fn nombre_nuevo(&mut self, prefijo: &str) -> String {
+        if self.azar.probabilidad(15) {
+            let candidato = *self.azar.elegir(NOMBRES_PELIGROSOS);
+            if !self.usados.iter().any(|usado| usado == candidato) {
+                self.usados.push(candidato.to_string());
+                return candidato.to_string();
+            }
+        }
+        self.contador += 1;
+        let nombre = format!("{prefijo}{}", self.contador);
+        self.usados.push(nombre.clone());
+        nombre
+    }
+
+    fn visibles(&self, tipo: Tipo, asignables: bool) -> Vec<String> {
+        self.ambitos
+            .iter()
+            .flatten()
+            .filter(|v| v.tipo == tipo && !(asignables && v.fija))
+            .map(|v| v.nombre.clone())
+            .collect()
+    }
+
+    fn declarar(&mut self, nombre: String, tipo: Tipo, fija: bool) {
+        self.ambitos
+            .last_mut()
+            .expect("sin ámbito")
+            .push(Variable { nombre, tipo, fija });
+    }
+
+    fn linea(&mut self, sangria: usize, texto: &str) {
+        let _ = writeln!(self.salida, "{}{texto}", "    ".repeat(sangria));
+    }
+
+    fn programa(mut self) -> String {
+        for _ in 0..self.azar.hasta(4) {
+            self.funcion();
+        }
+        self.llamadas_en_ciclos = true;
+        self.retorno = None;
+        self.linea(0, "función principal():");
+        self.ambitos.push(Vec::new());
+        self.bloque_azar(1, 4, 8);
+        self.ambitos.pop();
+        self.salida
+    }
+
+    fn funcion(&mut self) {
+        let nombre = self.nombre_nuevo("f");
+        let mut parametros = Vec::new();
+        let mut variables = Vec::new();
+        for _ in 0..self.azar.hasta(4) {
+            let tipo = *self.azar.elegir(&TIPOS);
+            let parametro = self.nombre_nuevo("p");
+            parametros.push(format!("{parametro}: {}", tipo.nombre()));
+            variables.push(Variable {
+                nombre: parametro,
+                tipo,
+                fija: false,
+            });
+        }
+        let retorno = self
+            .azar
+            .probabilidad(75)
+            .then(|| *self.azar.elegir(&TIPOS));
+        let flecha = retorno
+            .map(|t| format!(" -> {}", t.nombre()))
+            .unwrap_or_default();
+        let encabezado = format!("función {nombre}({}){flecha}:", parametros.join(", "));
+        self.linea(0, &encabezado);
+
+        self.retorno = retorno;
+        self.ambitos.push(variables);
+        let tipos = self.ambitos[0].iter().map(|v| v.tipo).collect();
+        self.bloque_azar(1, 1, 6);
+        if let Some(tipo) = retorno {
+            let valor = self.expresion(tipo, 3);
+            self.linea(1, &format!("regresa {valor}"));
+        }
+        self.ambitos.pop();
+        self.funciones.push(Firma {
+            nombre,
+            parametros: tipos,
+            retorno,
+        });
+    }
+
+    fn bloque(&mut self, sangria: usize, cantidad: usize) {
+        for _ in 0..cantidad {
+            self.sentencia(sangria);
+        }
+    }
+
+    fn bloque_azar(&mut self, sangria: usize, minimo: usize, extra: usize) {
+        let cantidad = minimo + self.azar.hasta(extra);
+        self.bloque(sangria, cantidad);
+    }
+
+    fn bloque_anidado(&mut self, sangria: usize) {
+        self.ambitos.push(Vec::new());
+        self.bloque_azar(sangria, 1, 3);
+        self.ambitos.pop();
+    }
+
+    fn sentencia(&mut self, sangria: usize) {
+        let anidar = sangria < 4;
+        match self.azar.hasta(12) {
+            0..=2 => {
+                let tipo = *self.azar.elegir(&TIPOS);
+                let valor = self.expresion(tipo, 3);
+                let nombre = self.nombre_nuevo("v");
+                self.linea(sangria, &format!("{nombre} = {valor}"));
+                self.declarar(nombre, tipo, false);
+            }
+            3 => {
+                let tipo = *self.azar.elegir(&TIPOS);
+                let candidatas = self.visibles(tipo, true);
+                if candidatas.is_empty() {
+                    return self.imprimir(sangria);
+                }
+                let nombre = self.azar.elegir(&candidatas).clone();
+                let operadores: &[&str] = match tipo {
+                    Tipo::Entero => &["=", "+=", "-=", "*=", "//=", "%="],
+                    Tipo::Decimal => &["=", "+=", "-=", "*=", "/="],
+                    Tipo::Texto => &["=", "+="],
+                    Tipo::Booleano => &["="],
+                };
+                let operador = *self.azar.elegir(operadores);
+                let valor = self.lado_derecho(operador.trim_end_matches('='), tipo, 2);
+                self.linea(sangria, &format!("{nombre} {operador} {valor}"));
+            }
+            4 | 5 => self.imprimir(sangria),
+            6 if anidar => {
+                let condicion = self.expresion(Tipo::Booleano, 3);
+                self.linea(sangria, &format!("si {condicion}:"));
+                self.bloque_anidado(sangria + 1);
+                for _ in 0..self.azar.hasta(3) {
+                    let condicion = self.expresion(Tipo::Booleano, 2);
+                    self.linea(sangria, &format!("sino si {condicion}:"));
+                    self.bloque_anidado(sangria + 1);
+                }
+                if self.azar.probabilidad(50) {
+                    self.linea(sangria, "sino:");
+                    self.bloque_anidado(sangria + 1);
+                }
+            }
+            7 if anidar && self.ciclos < 2 => self.para(sangria),
+            8 if anidar && self.ciclos < 2 => self.mientras(sangria),
+            9 if self.ciclos > 0 => {
+                let condicion = self.expresion(Tipo::Booleano, 2);
+                let salto = if self.azar.probabilidad(50) {
+                    "romper"
+                } else {
+                    "continuar"
+                };
+                self.linea(sangria, &format!("si {condicion}:"));
+                self.linea(sangria + 1, salto);
+            }
+            10 if self.retorno.is_some() && anidar => {
+                let condicion = self.expresion(Tipo::Booleano, 2);
+                let tipo = self.retorno.expect("hay retorno");
+                let valor = self.expresion(tipo, 2);
+                self.linea(sangria, &format!("si {condicion}:"));
+                self.linea(sangria + 1, &format!("regresa {valor}"));
+            }
+            11 => {
+                let sin_retorno: Vec<usize> = (0..self.funciones.len())
+                    .filter(|&i| self.funciones[i].retorno.is_none())
+                    .collect();
+                if sin_retorno.is_empty() || !self.puede_llamar() {
+                    return self.imprimir(sangria);
+                }
+                let indice = *self.azar.elegir(&sin_retorno);
+                let llamada = self.llamada(indice, 2);
+                self.linea(sangria, &llamada);
+            }
+            _ => self.imprimir(sangria),
+        }
+    }
+
+    fn imprimir(&mut self, sangria: usize) {
+        let argumentos: Vec<String> = (0..self.azar.hasta(4))
+            .map(|_| {
+                let tipo = *self.azar.elegir(&TIPOS);
+                self.expresion(tipo, 3)
+            })
+            .collect();
+        self.linea(sangria, &format!("imprimir({})", argumentos.join(", ")));
+    }
+
+    fn para(&mut self, sangria: usize) {
+        let variable = self.nombre_nuevo("i");
+        let inicio = self.azar.hasta(10) as i64 - 3;
+        let fin = inicio + self.azar.hasta(9) as i64 - 2;
+        let rango = match self.azar.hasta(3) {
+            0 => format!("rango({fin})"),
+            1 => format!("rango({inicio}, {fin})"),
+            _ => {
+                let paso = *self.azar.elegir(&[-3, -2, -1, 1, 2, 3]);
+                format!("rango({inicio}, {fin}, {paso})")
+            }
+        };
+        self.linea(sangria, &format!("para {variable} en {rango}:"));
+        self.ciclos += 1;
+        self.ambitos.push(Vec::new());
+        self.declarar(variable, Tipo::Entero, true);
+        self.bloque_azar(sangria + 1, 1, 3);
+        self.ambitos.pop();
+        self.ciclos -= 1;
+    }
+
+    fn mientras(&mut self, sangria: usize) {
+        let contador = self.nombre_nuevo("c");
+        let vueltas = self.azar.hasta(8);
+        self.linea(sangria, &format!("{contador} = 0"));
+        self.declarar(contador.clone(), Tipo::Entero, true);
+        self.linea(sangria, &format!("mientras {contador} < {vueltas}:"));
+        self.linea(sangria + 1, &format!("{contador} += 1"));
+        self.ciclos += 1;
+        self.bloque_anidado(sangria + 1);
+        self.ciclos -= 1;
+    }
+
+    fn puede_llamar(&self) -> bool {
+        self.ciclos == 0 || self.llamadas_en_ciclos
+    }
+
+    fn llamada(&mut self, indice: usize, profundidad: usize) -> String {
+        let parametros = self.funciones[indice].parametros.clone();
+        let argumentos: Vec<String> = parametros
+            .iter()
+            .map(|&tipo| self.expresion(tipo, profundidad))
+            .collect();
+        format!(
+            "{}({})",
+            self.funciones[indice].nombre,
+            argumentos.join(", ")
+        )
+    }
+
+    fn expresion(&mut self, tipo: Tipo, profundidad: usize) -> String {
+        if profundidad == 0 || self.azar.probabilidad(30) {
+            return self.hoja(tipo);
+        }
+        let p = profundidad - 1;
+        if self.azar.probabilidad(15) && self.puede_llamar() {
+            let candidatas: Vec<usize> = (0..self.funciones.len())
+                .filter(|&i| self.funciones[i].retorno == Some(tipo))
+                .collect();
+            if !candidatas.is_empty() {
+                let indice = *self.azar.elegir(&candidatas);
+                return self.llamada(indice, p);
+            }
+        }
+        match tipo {
+            Tipo::Entero => match self.azar.hasta(5) {
+                0 => format!("(-{})", self.expresion(Tipo::Entero, p)),
+                1 => format!("entero({})", self.expresion(Tipo::Decimal, p)),
+                2 => format!("longitud({})", self.expresion(Tipo::Texto, p)),
+                _ => {
+                    let operador = *self.azar.elegir(&["+", "-", "*", "//", "%"]);
+                    let a = self.expresion(Tipo::Entero, p);
+                    let b = self.lado_derecho(operador, Tipo::Entero, p);
+                    format!("({a} {operador} {b})")
+                }
+            },
+            Tipo::Decimal => match self.azar.hasta(5) {
+                0 => format!("(-{})", self.expresion(Tipo::Decimal, p)),
+                1 => format!("decimal({})", self.expresion(Tipo::Entero, p)),
+                2 => {
+                    let a = self.numero(p);
+                    let tipo = *self.azar.elegir(&[Tipo::Entero, Tipo::Decimal]);
+                    let b = self.lado_derecho("/", tipo, p);
+                    format!("({a} / {b})")
+                }
+                _ => {
+                    let operador = *self.azar.elegir(&["+", "-", "*", "//", "%"]);
+                    // Al menos un lado Decimal para que el resultado sea Decimal.
+                    let a = self.expresion(Tipo::Decimal, p);
+                    let tipo = *self.azar.elegir(&[Tipo::Entero, Tipo::Decimal]);
+                    let b = self.lado_derecho(operador, tipo, p);
+                    if self.azar.probabilidad(50) || es_division(operador) {
+                        format!("({a} {operador} {b})")
+                    } else {
+                        format!("({b} {operador} {a})")
+                    }
+                }
+            },
+            Tipo::Texto => match self.azar.hasta(4) {
+                0 => {
+                    let otro = *self.azar.elegir(&TIPOS);
+                    format!("texto({})", self.expresion(otro, p))
+                }
+                1 => self.texto_con_llaves(),
+                _ => {
+                    let a = self.expresion(Tipo::Texto, p);
+                    let b = self.expresion(Tipo::Texto, p);
+                    format!("({a} + {b})")
+                }
+            },
+            Tipo::Booleano => match self.azar.hasta(5) {
+                0 => format!("(no {})", self.expresion(Tipo::Booleano, p)),
+                1 => {
+                    let operador = *self.azar.elegir(&["y", "o", "==", "!="]);
+                    let a = self.expresion(Tipo::Booleano, p);
+                    let b = self.expresion(Tipo::Booleano, p);
+                    format!("({a} {operador} {b})")
+                }
+                2 => {
+                    let operador = *self.azar.elegir(&["==", "!=", "<", "<=", ">", ">="]);
+                    let a = self.expresion(Tipo::Texto, p);
+                    let b = self.expresion(Tipo::Texto, p);
+                    format!("({a} {operador} {b})")
+                }
+                _ => {
+                    let operador = *self.azar.elegir(&["==", "!=", "<", "<=", ">", ">="]);
+                    let a = self.numero(p);
+                    let b = self.numero(p);
+                    format!("({a} {operador} {b})")
+                }
+            },
+        }
+    }
+
+    /// El operando derecho de una operación. Si es una división, casi siempre es un literal
+    /// distinto de cero: con divisores al azar la mitad de los programas acabarían en una
+    /// división entre cero y el resto del programa nunca se ejecutaría.
+    fn lado_derecho(&mut self, operador: &str, tipo: Tipo, profundidad: usize) -> String {
+        if !es_division(operador) || self.azar.probabilidad(10) {
+            return self.expresion(tipo, profundidad);
+        }
+        let opciones: &[&str] = match tipo {
+            Tipo::Decimal => &["0.5", "1.5", "2.0", "-3.25", "7.0"],
+            _ => &["1", "2", "3", "-4", "7", "10"],
+        };
+        self.azar.elegir(opciones).to_string()
+    }
+
+    fn numero(&mut self, profundidad: usize) -> String {
+        let tipo = if self.azar.probabilidad(50) {
+            Tipo::Entero
+        } else {
+            Tipo::Decimal
+        };
+        self.expresion(tipo, profundidad)
+    }
+
+    fn hoja(&mut self, tipo: Tipo) -> String {
+        let variables = self.visibles(tipo, false);
+        if !variables.is_empty() && self.azar.probabilidad(60) {
+            return self.azar.elegir(&variables).clone();
+        }
+        if self.extremos && self.azar.probabilidad(5) {
+            match tipo {
+                Tipo::Entero => return "9223372036854775807".to_string(),
+                Tipo::Decimal => return "1e20".to_string(),
+                _ => {}
+            }
+        }
+        match tipo {
+            Tipo::Entero => {
+                let opciones = [
+                    "0",
+                    "1",
+                    "2",
+                    "3",
+                    "7",
+                    "10",
+                    "42",
+                    "1_000",
+                    "9223372036854775807",
+                ];
+                self.azar.elegir(&opciones).to_string()
+            }
+            Tipo::Decimal => {
+                let opciones = [
+                    "0.0", "0.5", "1.5", "2.25", "3.0", "0.1", "1e3", "2.5e-3", "1e20",
+                ];
+                self.azar.elegir(&opciones).to_string()
+            }
+            Tipo::Texto => {
+                let opciones = [
+                    "\"\"",
+                    "\"hola\"",
+                    "\"ñandú\"",
+                    "\"a b\"",
+                    "\"{{x}}\"",
+                    "\"Ü\"",
+                ];
+                self.azar.elegir(&opciones).to_string()
+            }
+            Tipo::Booleano => {
+                let opciones = ["verdadero", "falso"];
+                self.azar.elegir(&opciones).to_string()
+            }
+        }
+    }
+
+    /// Un texto con expresiones entre llaves. Dentro solo van variables y números, para no
+    /// anidar comillas.
+    fn texto_con_llaves(&mut self) -> String {
+        let mut texto = String::from("\"");
+        for _ in 0..1 + self.azar.hasta(3) {
+            texto.push_str(self.azar.elegir(&["x=", " ", "é ", "{{", "}}", ""]));
+            let tipo = *self.azar.elegir(&TIPOS);
+            let variables = self.visibles(tipo, false);
+            let dentro =
+                if variables.is_empty() || tipo == Tipo::Texto && self.azar.probabilidad(50) {
+                    let a = self.hoja(Tipo::Entero);
+                    format!("{a} + 1")
+                } else {
+                    self.azar.elegir(&variables).clone()
+                };
+            let _ = write!(texto, "{{{dentro}}}");
+        }
+        texto.push('"');
+        texto
+    }
+}
+
+fn es_division(operador: &str) -> bool {
+    matches!(operador, "/" | "//" | "%")
+}
+
+#[test]
+fn programas_al_azar_compilan_y_terminan() {
+    let mut fallas = Vec::new();
+    let semillas = comun::semillas("CULEBRA_ALEATORIOS", 10);
+    let mut completos = 0;
+    for &semilla in &semillas {
+        let fuente = Generador::nuevo(semilla).programa();
+        if std::env::var("CULEBRA_SEMILLA").is_ok() {
+            eprintln!("--- programa de la semilla {semilla}\n{fuente}");
+        }
+        let mut reportar = |motivo: String| {
+            let ruta = comun::guardar_caso(&format!("aleatorio-{semilla}.clb"), &fuente);
+            fallas.push(format!(
+                "semilla {semilla} ({}): {motivo}\nrepítelo con CULEBRA_SEMILLA={semilla}",
+                ruta.display()
+            ));
+        };
+        if let Err(error) = culebra::compilar_a_rust(&fuente, "aleatorio.clb") {
+            reportar(format!(
+                "Culebra rechazó un programa válido:\n{}",
+                error.mostrar(&fuente, "aleatorio.clb")
+            ));
+            continue;
+        }
+        let nombre = format!("aleatorio_{semilla}.clb");
+        let Some(salida) = comun::correr_culebra(&fuente, &nombre, Duration::from_secs(120)) else {
+            reportar("no terminó a tiempo".to_string());
+            continue;
+        };
+        let stderr = String::from_utf8_lossy(&salida.stderr);
+        let error_de_ejecucion = stderr.starts_with("error al ejecutar el programa:");
+        if salida.status.success() {
+            completos += 1;
+        } else if !error_de_ejecucion {
+            reportar(format!("terminó mal ({}):\n{stderr}", salida.status));
+        }
+    }
+    assert!(
+        fallas.is_empty(),
+        "{} programas fallaron:\n\n{}",
+        fallas.len(),
+        fallas.join("\n\n")
+    );
+    // Un error de ejecución es válido, pero si casi todos los programas acaban así, el
+    // generador dejó de ejercitar el código que viene después del primer desborde.
+    if semillas.len() >= 50 {
+        assert!(
+            completos * 4 >= semillas.len(),
+            "solo {completos} de {} programas terminaron sin error de ejecución",
+            semillas.len()
+        );
+    }
+}

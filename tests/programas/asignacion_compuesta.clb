@@ -1,0 +1,19 @@
+función principal():
+    a = 17
+    a //= 5
+    imprimir(a)
+    a %= 2
+    imprimir(a)
+    b = -7
+    b //= 2
+    imprimir(b)
+    c = -7
+    c %= 3
+    imprimir(c)
+    d = 7.5
+    d //= 2
+    imprimir(d)
+    d %= 2
+    imprimir(d)
+    e = 1.5e3
+    imprimir(e, 2E-3, 1e400)

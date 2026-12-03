@@ -13,6 +13,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+    env:
+      # En CI se generan más casos al azar que en una ejecución local.
+      CULEBRA_ALEATORIOS: "60"
+      CULEBRA_ITERACIONES: "20000"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -24,3 +28,29 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Pruebas
         run: cargo test
+      - name: Casos fallidos
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: casos-fallidos-${{ matrix.os }}
+          path: target/casos-fallidos
+          if-no-files-found: ignore
+
+  cobertura:
+    name: Cobertura
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - name: Medir cobertura
+        run: |
+          cargo llvm-cov --summary-only | tee resumen.txt
+          {
+            echo '## Cobertura de las pruebas'
+            echo '```'
+            cat resumen.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
