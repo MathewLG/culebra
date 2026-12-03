@@ -1,0 +1,14 @@
+# La aritmética sigue a Python: // redondea hacia abajo y % toma el signo del divisor.
+función principal():
+    imprimir(7 // 2, -7 // 2, 7 % 3, -7 % 3, 7 % -3)
+    imprimir(7 / 2, 6 / 3, 1 / 4)
+    imprimir(7.5 // 2, -7.5 % 2)
+    imprimir(2 + 3 * 4, (2 + 3) * 4, -2 * -3)
+    x = 10
+    x -= 3
+    x *= 2
+    imprimir(x)
+    z = 1.5
+    z += 1
+    imprimir(z, decimal(3), entero(3.99), entero(-3.99))
+    imprimir(0.1 + 0.2)

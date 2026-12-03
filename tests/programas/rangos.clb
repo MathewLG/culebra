@@ -1,0 +1,22 @@
+función principal():
+    para i en rango(3):
+        imprimir("a", i)
+    para i en rango(2, 5):
+        imprimir("b", i)
+    para i en rango(10, 0, -3):
+        imprimir("c", i)
+    para i en rango(0, 10, 4):
+        imprimir("d", i)
+    para i en rango(5, 2):
+        imprimir("nunca")
+    suma = 0
+    para i en rango(1, 11):
+        si i % 2 == 0:
+            continuar
+        si i > 7:
+            romper
+        suma += i
+    imprimir("suma de impares hasta 7:", suma)
+    para i en rango(1, 3):
+        para j en rango(1, 3):
+            imprimir(i * j)

@@ -1,0 +1,6 @@
+error: esta llave nunca se cerró
+ --> tests/errores/llave_sin_cerrar.clb:3:21
+  |
+3 |     imprimir("hola, {nombre")
+  |                     ^
+  = ayuda: cierra la expresión con '}', o escribe {{ para una llave literal

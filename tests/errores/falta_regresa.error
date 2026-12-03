@@ -1,0 +1,6 @@
+error: la función 'signo' no regresa un Entero en todos los caminos
+ --> tests/errores/falta_regresa.clb:1:1
+  |
+1 | función signo(n: Entero) -> Entero:
+  | ^
+  = ayuda: asegúrate de que cada camino termine con regresa; por ejemplo, agrega un regresa al final

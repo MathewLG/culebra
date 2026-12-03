@@ -1,0 +1,4 @@
+función principal():
+    x = 3
+    si x = 3:
+        imprimir("tres")

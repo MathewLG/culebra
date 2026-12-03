@@ -1,0 +1,6 @@
+error: la variable 'mensaje' solo existe dentro del bloque donde se creó
+ --> tests/errores/variable_fuera_del_bloque.clb:4:14
+  |
+4 |     imprimir(mensaje)
+  |              ^
+  = ayuda: créala antes del bloque, por ejemplo mensaje = "", y cámbiala dentro

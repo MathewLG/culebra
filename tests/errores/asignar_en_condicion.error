@@ -1,0 +1,6 @@
+error: una condición no puede asignar
+ --> tests/errores/asignar_en_condicion.clb:3:10
+  |
+3 |     si x = 3:
+  |          ^
+  = ayuda: para comparar usa ==, no =

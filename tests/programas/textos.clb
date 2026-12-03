@@ -1,0 +1,15 @@
+función saludo(nombre: Texto) -> Texto:
+    regresa "hola, " + nombre + "!"
+
+función principal():
+    nombre = "Ñandú"
+    imprimir(saludo(nombre))
+    imprimir("{nombre} tiene {longitud(nombre)} letras")
+    imprimir("llaves: {{ y }}")
+    precio = 3.0
+    imprimir("precio: " + texto(precio) + ", el doble: {precio * 2}")
+    imprimir("a" < "b", "abc" == "abc", "z" <= "a")
+    activo = verdadero
+    imprimir("activo: {activo}", no activo)
+    vacio = ""
+    imprimir("[" + vacio + "]", longitud(vacio))

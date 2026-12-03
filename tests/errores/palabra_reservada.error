@@ -1,0 +1,6 @@
+error: no puedes usar la palabra y como nombre de variable
+ --> tests/errores/palabra_reservada.clb:2:5
+  |
+2 |     y = 1.5
+  |     ^
+  = ayuda: esa palabra está reservada por Culebra; usa otro nombre

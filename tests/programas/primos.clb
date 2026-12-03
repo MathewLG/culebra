@@ -1,0 +1,24 @@
+función es_primo(n: Entero) -> Booleano:
+    si n < 2:
+        regresa falso
+    d = 2
+    mientras d * d <= n:
+        si n % d == 0:
+            regresa falso
+        d += 1
+    regresa verdadero
+
+función principal():
+    cuenta = 0
+    ultimo = 0
+    n = 0
+    mientras verdadero:
+        n += 1
+        si n > 100:
+            romper
+        si no es_primo(n):
+            continuar
+        cuenta += 1
+        ultimo = n
+    imprimir("hay {cuenta} primos hasta 100; el último es {ultimo}")
+    imprimir(es_primo(97), es_primo(91))
