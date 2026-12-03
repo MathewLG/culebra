@@ -1,0 +1,13 @@
+función fizzbuzz(n: Entero) -> Texto:
+    si n % 15 == 0:
+        regresa "FizzBuzz"
+    sino si n % 3 == 0:
+        regresa "Fizz"
+    sino si n % 5 == 0:
+        regresa "Buzz"
+    sino:
+        regresa texto(n)
+
+función principal():
+    para i en rango(1, 16):
+        imprimir(fizzbuzz(i))

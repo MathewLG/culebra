@@ -1,0 +1,4 @@
+función principal():
+    si verdadero:
+        mensaje = "hola"
+    imprimir(mensaje)

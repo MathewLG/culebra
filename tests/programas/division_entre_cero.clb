@@ -1,0 +1,6 @@
+función dividir(a: Entero, b: Entero) -> Entero:
+    regresa a // b
+
+función principal():
+    imprimir("antes")
+    imprimir(dividir(1, 0))

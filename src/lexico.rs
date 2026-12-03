@@ -1,26 +1,72 @@
 //! Análisis léxico: convierte el texto de un archivo `.clb` en tokens.
 //!
 //! La indentación es parte de la sintaxis, como en Python: al cambiar de nivel se emiten
-//! tokens `Indentar` y `Desindentar`, y cada línea lógica termina en `NuevaLinea`.
+//! tokens `Indentar` y `Desindentar`, y cada línea lógica termina en `NuevaLinea`. Dentro
+//! de paréntesis la línea puede continuar en la siguiente.
 
 use crate::error::{Error, Posicion};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Tipo {
+    // Palabras clave
     Funcion,
+    Regresa,
+    Si,
+    Sino,
+    Mientras,
+    Para,
+    En,
+    Romper,
+    Continuar,
+    Verdadero,
+    Falso,
+    Y,
+    O,
+    No,
+    // Valores y nombres
     Identificador(String),
-    Texto(String),
+    Entero(i64),
+    Decimal(f64),
+    Texto(Vec<ParteTexto>),
+    // Símbolos
     ParenIzq,
     ParenDer,
     DosPuntos,
     Coma,
+    Flecha,
+    Asignar,
+    MasIgual,
+    MenosIgual,
+    PorIgual,
+    EntreIgual,
+    Mas,
+    Menos,
+    Por,
+    Entre,
+    EntreEntero,
+    Residuo,
+    Igual,
+    Distinto,
+    Menor,
+    MenorIgual,
+    Mayor,
+    MayorIgual,
+    // Estructura
     NuevaLinea,
     Indentar,
     Desindentar,
     Fin,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Un texto entre comillas puede llevar expresiones entre llaves: `"hola, {nombre}"`.
+/// Las expresiones se guardan como texto con su posición y el análisis sintáctico las lee.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ParteTexto {
+    Literal(String),
+    Expresion { fuente: String, posicion: Posicion },
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Token {
     pub tipo: Tipo,
     pub posicion: Posicion,
@@ -28,17 +74,31 @@ pub struct Token {
 
 /// Las palabras clave se aceptan con o sin acento: `función` y `funcion` son la misma.
 fn palabra_clave(palabra: &str) -> Option<Tipo> {
-    match palabra {
-        "función" | "funcion" => Some(Tipo::Funcion),
-        _ => None,
-    }
+    Some(match palabra {
+        "función" | "funcion" => Tipo::Funcion,
+        "regresa" => Tipo::Regresa,
+        "si" => Tipo::Si,
+        "sino" => Tipo::Sino,
+        "mientras" => Tipo::Mientras,
+        "para" => Tipo::Para,
+        "en" => Tipo::En,
+        "romper" => Tipo::Romper,
+        "continuar" => Tipo::Continuar,
+        "verdadero" => Tipo::Verdadero,
+        "falso" => Tipo::Falso,
+        "y" => Tipo::Y,
+        "o" => Tipo::O,
+        "no" => Tipo::No,
+        _ => return None,
+    })
 }
 
 pub fn analizar(fuente: &str) -> Result<Vec<Token>, Error> {
     let mut tokens = Vec::new();
     // Columnas de inicio de cada nivel abierto; el nivel base es 0.
     let mut niveles: Vec<usize> = vec![0];
-    let mut ultima_linea = 0;
+    let mut parentesis_abiertos: Vec<Posicion> = Vec::new();
+    let mut ultima_linea = 1;
 
     for (indice, linea) in fuente.lines().enumerate() {
         let numero = indice + 1;
@@ -47,7 +107,7 @@ pub fn analizar(fuente: &str) -> Result<Vec<Token>, Error> {
 
         let mut sangria = 0;
         while sangria < caracteres.len() && matches!(caracteres[sangria], ' ' | '\t') {
-            if caracteres[sangria] == '\t' {
+            if caracteres[sangria] == '\t' && parentesis_abiertos.is_empty() {
                 return Err(Error::nuevo(
                     "la sangría usa un tabulador",
                     Posicion {
@@ -65,47 +125,63 @@ pub fn analizar(fuente: &str) -> Result<Vec<Token>, Error> {
             continue;
         }
 
-        let inicio = Posicion {
-            linea: numero,
-            columna: sangria + 1,
-        };
-        let actual = *niveles.last().unwrap_or(&0);
-        if sangria > actual {
-            niveles.push(sangria);
-            tokens.push(Token {
-                tipo: Tipo::Indentar,
-                posicion: inicio,
-            });
-        } else if sangria < actual {
-            while sangria < *niveles.last().unwrap_or(&0) {
-                niveles.pop();
+        // Una línea que continúa dentro de paréntesis no abre ni cierra bloques.
+        if parentesis_abiertos.is_empty() {
+            let inicio = Posicion {
+                linea: numero,
+                columna: sangria + 1,
+            };
+            let actual = *niveles.last().unwrap_or(&0);
+            if sangria > actual {
+                niveles.push(sangria);
                 tokens.push(Token {
-                    tipo: Tipo::Desindentar,
+                    tipo: Tipo::Indentar,
                     posicion: inicio,
                 });
-            }
-            if sangria != *niveles.last().unwrap_or(&0) {
-                return Err(Error::nuevo(
-                    "la sangría no coincide con ningún nivel anterior",
-                    inicio,
-                )
-                .con_ayuda("alinea esta línea con el bloque al que pertenece"));
+            } else if sangria < actual {
+                while sangria < *niveles.last().unwrap_or(&0) {
+                    niveles.pop();
+                    tokens.push(Token {
+                        tipo: Tipo::Desindentar,
+                        posicion: inicio,
+                    });
+                }
+                if sangria != *niveles.last().unwrap_or(&0) {
+                    return Err(Error::nuevo(
+                        "la sangría no coincide con ningún nivel anterior",
+                        inicio,
+                    )
+                    .con_ayuda("alinea esta línea con el bloque al que pertenece"));
+                }
             }
         }
 
-        analizar_linea(&caracteres, sangria, numero, &mut tokens)?;
-        let fin = Posicion {
-            linea: numero,
-            columna: caracteres.len() + 1,
-        };
-        tokens.push(Token {
-            tipo: Tipo::NuevaLinea,
-            posicion: fin,
-        });
+        analizar_linea(
+            &caracteres,
+            sangria,
+            numero,
+            &mut tokens,
+            &mut parentesis_abiertos,
+        )?;
+        if parentesis_abiertos.is_empty() {
+            let fin = Posicion {
+                linea: numero,
+                columna: caracteres.len() + 1,
+            };
+            tokens.push(Token {
+                tipo: Tipo::NuevaLinea,
+                posicion: fin,
+            });
+        }
+    }
+
+    if let Some(posicion) = parentesis_abiertos.first() {
+        return Err(Error::nuevo("este paréntesis nunca se cerró", *posicion)
+            .con_ayuda("agrega el ')' que le corresponde"));
     }
 
     let final_archivo = Posicion {
-        linea: ultima_linea.max(1),
+        linea: ultima_linea,
         columna: 1,
     };
     while niveles.len() > 1 {
@@ -122,39 +198,120 @@ pub fn analizar(fuente: &str) -> Result<Vec<Token>, Error> {
     Ok(tokens)
 }
 
+/// Analiza una expresión escrita dentro de las llaves de un texto. `inicio` es la posición
+/// de su primer carácter, para que los errores apunten al lugar correcto del archivo.
+pub fn analizar_fragmento(fuente: &str, inicio: Posicion) -> Result<Vec<Token>, Error> {
+    let caracteres: Vec<char> = fuente.chars().collect();
+    let mut tokens = Vec::new();
+    let mut parentesis = Vec::new();
+    let corrimiento = inicio.columna - 1;
+    analizar_linea(&caracteres, 0, inicio.linea, &mut tokens, &mut parentesis).map_err(
+        |mut error| {
+            error.posicion.columna += corrimiento;
+            error
+        },
+    )?;
+    if let Some(posicion) = parentesis.first() {
+        let posicion = Posicion {
+            linea: posicion.linea,
+            columna: posicion.columna + corrimiento,
+        };
+        return Err(Error::nuevo("este paréntesis nunca se cerró", posicion));
+    }
+    for token in &mut tokens {
+        token.posicion.columna += corrimiento;
+    }
+    let fin = Posicion {
+        linea: inicio.linea,
+        columna: inicio.columna + caracteres.len(),
+    };
+    tokens.push(Token {
+        tipo: Tipo::Fin,
+        posicion: fin,
+    });
+    Ok(tokens)
+}
+
 fn analizar_linea(
     caracteres: &[char],
     desde: usize,
     linea: usize,
     tokens: &mut Vec<Token>,
+    parentesis: &mut Vec<Posicion>,
 ) -> Result<(), Error> {
     let mut i = desde;
     while i < caracteres.len() {
         let c = caracteres[i];
+        let siguiente = caracteres.get(i + 1).copied();
         let posicion = Posicion {
             linea,
             columna: i + 1,
         };
+        let simbolo: Option<(Tipo, usize)> = match (c, siguiente) {
+            ('-', Some('>')) => Some((Tipo::Flecha, 2)),
+            ('+', Some('=')) => Some((Tipo::MasIgual, 2)),
+            ('-', Some('=')) => Some((Tipo::MenosIgual, 2)),
+            ('*', Some('=')) => Some((Tipo::PorIgual, 2)),
+            ('/', Some('=')) => Some((Tipo::EntreIgual, 2)),
+            ('/', Some('/')) => Some((Tipo::EntreEntero, 2)),
+            ('=', Some('=')) => Some((Tipo::Igual, 2)),
+            ('!', Some('=')) => Some((Tipo::Distinto, 2)),
+            ('<', Some('=')) => Some((Tipo::MenorIgual, 2)),
+            ('>', Some('=')) => Some((Tipo::MayorIgual, 2)),
+            (':', _) => Some((Tipo::DosPuntos, 1)),
+            (',', _) => Some((Tipo::Coma, 1)),
+            ('+', _) => Some((Tipo::Mas, 1)),
+            ('-', _) => Some((Tipo::Menos, 1)),
+            ('*', _) => Some((Tipo::Por, 1)),
+            ('/', _) => Some((Tipo::Entre, 1)),
+            ('%', _) => Some((Tipo::Residuo, 1)),
+            ('=', _) => Some((Tipo::Asignar, 1)),
+            ('<', _) => Some((Tipo::Menor, 1)),
+            ('>', _) => Some((Tipo::Mayor, 1)),
+            _ => None,
+        };
+        if let Some((tipo, largo)) = simbolo {
+            tokens.push(Token { tipo, posicion });
+            i += largo;
+            continue;
+        }
+
         match c {
             ' ' | '\t' => i += 1,
             '#' => break,
-            '(' | ')' | ':' | ',' => {
-                let tipo = match c {
-                    '(' => Tipo::ParenIzq,
-                    ')' => Tipo::ParenDer,
-                    ':' => Tipo::DosPuntos,
-                    _ => Tipo::Coma,
-                };
-                tokens.push(Token { tipo, posicion });
+            '(' => {
+                parentesis.push(posicion);
+                tokens.push(Token {
+                    tipo: Tipo::ParenIzq,
+                    posicion,
+                });
+                i += 1;
+            }
+            ')' => {
+                if parentesis.pop().is_none() {
+                    return Err(Error::nuevo(
+                        "este ')' no cierra ningún paréntesis",
+                        posicion,
+                    ));
+                }
+                tokens.push(Token {
+                    tipo: Tipo::ParenDer,
+                    posicion,
+                });
                 i += 1;
             }
             '"' => {
-                let (texto, siguiente) = leer_texto(caracteres, i, linea)?;
+                let (partes, despues) = leer_texto(caracteres, i, linea)?;
                 tokens.push(Token {
-                    tipo: Tipo::Texto(texto),
+                    tipo: Tipo::Texto(partes),
                     posicion,
                 });
-                i = siguiente;
+                i = despues;
+            }
+            c if c.is_ascii_digit() => {
+                let (tipo, despues) = leer_numero(caracteres, i, linea)?;
+                tokens.push(Token { tipo, posicion });
+                i = despues;
             }
             c if c.is_alphabetic() || c == '_' => {
                 let inicio = i;
@@ -167,6 +324,10 @@ fn analizar_linea(
                 let tipo = palabra_clave(&palabra).unwrap_or(Tipo::Identificador(palabra));
                 tokens.push(Token { tipo, posicion });
             }
+            '!' => {
+                return Err(Error::nuevo("no reconozco el carácter '!'", posicion)
+                    .con_ayuda("para negar una condición usa la palabra no; para comparar, !="));
+            }
             otro => {
                 return Err(Error::nuevo(
                     format!("no reconozco el carácter '{otro}'"),
@@ -178,37 +339,129 @@ fn analizar_linea(
     Ok(())
 }
 
-/// Lee un texto entre comillas dobles que empieza en `inicio`. Devuelve su contenido ya
-/// sin escapes y el índice justo después de la comilla de cierre.
-fn leer_texto(caracteres: &[char], inicio: usize, linea: usize) -> Result<(String, usize), Error> {
-    let mut texto = String::new();
-    let mut i = inicio + 1;
+/// Lee un número entero (`42`, `1_000`) o decimal (`2.5`). Devuelve el token y el índice
+/// justo después del número.
+fn leer_numero(caracteres: &[char], inicio: usize, linea: usize) -> Result<(Tipo, usize), Error> {
+    let posicion = Posicion {
+        linea,
+        columna: inicio + 1,
+    };
+    let mut i = inicio;
+    let mut digitos = String::new();
+    let mut es_decimal = false;
     while i < caracteres.len() {
         match caracteres[i] {
-            '"' => return Ok((texto, i + 1)),
-            '\\' => {
-                let escape = caracteres.get(i + 1).copied();
+            d if d.is_ascii_digit() => digitos.push(d),
+            '_' => {}
+            '.' if !es_decimal && caracteres.get(i + 1).is_some_and(char::is_ascii_digit) => {
+                es_decimal = true;
+                digitos.push('.');
+            }
+            _ => break,
+        }
+        i += 1;
+    }
+    if caracteres.get(i).is_some_and(|c| c.is_alphabetic()) {
+        return Err(Error::nuevo(
+            "un número no puede llevar letras pegadas",
+            posicion,
+        ));
+    }
+    let tipo = if es_decimal {
+        Tipo::Decimal(
+            digitos
+                .parse()
+                .map_err(|_| Error::nuevo("este decimal no es válido", posicion))?,
+        )
+    } else {
+        Tipo::Entero(digitos.parse().map_err(|_| {
+            Error::nuevo("este número no cabe en un Entero", posicion)
+                .con_ayuda("un Entero va de -9223372036854775808 a 9223372036854775807")
+        })?)
+    };
+    Ok((tipo, i))
+}
+
+/// Lee un texto entre comillas dobles que empieza en `inicio`. Devuelve sus partes, ya sin
+/// escapes, y el índice justo después de la comilla de cierre.
+fn leer_texto(
+    caracteres: &[char],
+    inicio: usize,
+    linea: usize,
+) -> Result<(Vec<ParteTexto>, usize), Error> {
+    let mut partes = Vec::new();
+    let mut literal = String::new();
+    let mut i = inicio + 1;
+    while i < caracteres.len() {
+        let posicion = Posicion {
+            linea,
+            columna: i + 1,
+        };
+        match (caracteres[i], caracteres.get(i + 1).copied()) {
+            ('"', _) => {
+                if !literal.is_empty() || partes.is_empty() {
+                    partes.push(ParteTexto::Literal(literal));
+                }
+                return Ok((partes, i + 1));
+            }
+            ('{', Some('{')) => {
+                literal.push('{');
+                i += 2;
+            }
+            ('}', Some('}')) => {
+                literal.push('}');
+                i += 2;
+            }
+            ('{', _) => {
+                let cierre = (i + 1..caracteres.len())
+                    .find(|&j| caracteres[j] == '}' || caracteres[j] == '"')
+                    .filter(|&j| caracteres[j] == '}')
+                    .ok_or_else(|| {
+                        Error::nuevo("esta llave nunca se cerró", posicion).con_ayuda(
+                            "cierra la expresión con '}', o escribe {{ para una llave literal",
+                        )
+                    })?;
+                let fuente: String = caracteres[i + 1..cierre].iter().collect();
+                if fuente.trim().is_empty() {
+                    return Err(Error::nuevo("las llaves están vacías", posicion).con_ayuda(
+                        "escribe una expresión entre las llaves, por ejemplo {nombre}",
+                    ));
+                }
+                if !literal.is_empty() {
+                    partes.push(ParteTexto::Literal(std::mem::take(&mut literal)));
+                }
+                let inicio_expresion = Posicion {
+                    linea,
+                    columna: i + 2,
+                };
+                partes.push(ParteTexto::Expresion {
+                    fuente,
+                    posicion: inicio_expresion,
+                });
+                i = cierre + 1;
+            }
+            ('}', _) => {
+                return Err(
+                    Error::nuevo("esta llave no abre ninguna expresión", posicion)
+                        .con_ayuda("para escribir una llave literal usa }}"),
+                );
+            }
+            ('\\', escape) => {
                 let reemplazo = match escape {
                     Some('n') => '\n',
                     Some('t') => '\t',
                     Some('"') => '"',
                     Some('\\') => '\\',
                     _ => {
-                        return Err(Error::nuevo(
-                            "secuencia de escape desconocida",
-                            Posicion {
-                                linea,
-                                columna: i + 1,
-                            },
-                        )
-                        .con_ayuda("las secuencias válidas son \\n, \\t, \\\" y \\\\"));
+                        return Err(Error::nuevo("secuencia de escape desconocida", posicion)
+                            .con_ayuda("las secuencias válidas son \\n, \\t, \\\" y \\\\"));
                     }
                 };
-                texto.push(reemplazo);
+                literal.push(reemplazo);
                 i += 2;
             }
-            c => {
-                texto.push(c);
+            (c, _) => {
+                literal.push(c);
                 i += 1;
             }
         }
@@ -239,6 +492,10 @@ mod pruebas {
         Tipo::Identificador(nombre.to_string())
     }
 
+    fn texto(valor: &str) -> Tipo {
+        Tipo::Texto(vec![ParteTexto::Literal(valor.to_string())])
+    }
+
     #[test]
     fn hola_mundo() {
         let fuente = "función principal():\n    imprimir(\"hola, mundo\")\n";
@@ -254,7 +511,7 @@ mod pruebas {
                 Tipo::Indentar,
                 id("imprimir"),
                 Tipo::ParenIzq,
-                Tipo::Texto("hola, mundo".to_string()),
+                texto("hola, mundo"),
                 Tipo::ParenDer,
                 Tipo::NuevaLinea,
                 Tipo::Desindentar,
@@ -272,6 +529,44 @@ mod pruebas {
     #[test]
     fn los_identificadores_aceptan_eñe_y_acentos() {
         assert_eq!(tipos("año_próximo")[0], id("año_próximo"));
+    }
+
+    #[test]
+    fn numeros() {
+        assert_eq!(
+            tipos("42 1_000 2.5 7")[..4],
+            [
+                Tipo::Entero(42),
+                Tipo::Entero(1000),
+                Tipo::Decimal(2.5),
+                Tipo::Entero(7)
+            ]
+        );
+    }
+
+    #[test]
+    fn numero_demasiado_grande() {
+        let error = analizar("x = 9223372036854775808").unwrap_err();
+        assert_eq!(error.mensaje, "este número no cabe en un Entero");
+    }
+
+    #[test]
+    fn operadores_de_dos_caracteres() {
+        assert_eq!(
+            tipos("// == != <= >= -> += -= *= /=")[..10],
+            [
+                Tipo::EntreEntero,
+                Tipo::Igual,
+                Tipo::Distinto,
+                Tipo::MenorIgual,
+                Tipo::MayorIgual,
+                Tipo::Flecha,
+                Tipo::MasIgual,
+                Tipo::MenosIgual,
+                Tipo::PorIgual,
+                Tipo::EntreIgual,
+            ]
+        );
     }
 
     #[test]
@@ -293,23 +588,62 @@ mod pruebas {
 
     #[test]
     fn varios_niveles_cierran_al_final() {
-        let fuente = "a:\n    b:\n        c\n";
-        let t = tipos(fuente);
+        let t = tipos("a:\n    b:\n        c\n");
         assert_eq!(t.iter().filter(|t| **t == Tipo::Indentar).count(), 2);
         assert_eq!(t.iter().filter(|t| **t == Tipo::Desindentar).count(), 2);
     }
 
     #[test]
+    fn dentro_de_parentesis_la_linea_continua() {
+        let t = tipos("f(1,\n      2)\nx\n");
+        assert_eq!(t.iter().filter(|t| **t == Tipo::NuevaLinea).count(), 2);
+        assert!(!t.contains(&Tipo::Indentar));
+    }
+
+    #[test]
+    fn parentesis_sin_cerrar() {
+        let error = analizar("f(1,\n").unwrap_err();
+        assert_eq!(error.mensaje, "este paréntesis nunca se cerró");
+    }
+
+    #[test]
     fn escapes_en_texto() {
+        assert_eq!(tipos(r#""a\n\"b\"""#)[0], texto("a\n\"b\""));
+    }
+
+    #[test]
+    fn texto_vacio() {
+        assert_eq!(tipos(r#""""#)[0], texto(""));
+    }
+
+    #[test]
+    fn texto_con_expresiones() {
+        let Tipo::Texto(partes) = &tipos(r#""hola, {nombre}! {{literal}}""#)[0] else {
+            panic!("debería ser un texto");
+        };
+        assert_eq!(partes[0], ParteTexto::Literal("hola, ".to_string()));
         assert_eq!(
-            tipos(r#""a\n\"b\"""#)[0],
-            Tipo::Texto("a\n\"b\"".to_string())
+            partes[1],
+            ParteTexto::Expresion {
+                fuente: "nombre".to_string(),
+                posicion: Posicion {
+                    linea: 1,
+                    columna: 9
+                }
+            }
         );
+        assert_eq!(partes[2], ParteTexto::Literal("! {literal}".to_string()));
+    }
+
+    #[test]
+    fn llave_sin_cerrar() {
+        let error = analizar(r#""hola {nombre""#).unwrap_err();
+        assert_eq!(error.mensaje, "esta llave nunca se cerró");
     }
 
     #[test]
     fn texto_sin_cerrar_marca_la_comilla_de_apertura() {
-        let error = analizar("    imprimir(\"hola").unwrap_err();
+        let error = analizar("    imprimir(\"hola)").unwrap_err();
         assert_eq!(error.mensaje, "el texto no se cerró");
         assert_eq!(
             error.posicion,
@@ -334,5 +668,24 @@ mod pruebas {
             "la sangría no coincide con ningún nivel anterior"
         );
         assert_eq!(error.posicion.linea, 3);
+    }
+
+    #[test]
+    fn fragmento_con_posicion_corrida() {
+        let tokens = analizar_fragmento(
+            "a + 1",
+            Posicion {
+                linea: 3,
+                columna: 10,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            tokens[1].posicion,
+            Posicion {
+                linea: 3,
+                columna: 12
+            }
+        );
     }
 }

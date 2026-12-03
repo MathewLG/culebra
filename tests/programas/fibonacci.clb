@@ -1,0 +1,17 @@
+función fib(n: Entero) -> Entero:
+    si n < 2:
+        regresa n
+    regresa fib(n - 1) + fib(n - 2)
+
+función fib_rapido(n: Entero) -> Entero:
+    a = 0
+    b = 1
+    para i en rango(n):
+        siguiente = a + b
+        a = b
+        b = siguiente
+    regresa a
+
+función principal():
+    imprimir("fib(20) =", fib(20))
+    imprimir("fib(90) =", fib_rapido(90))

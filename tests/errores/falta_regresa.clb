@@ -1,0 +1,8 @@
+función signo(n: Entero) -> Entero:
+    si n > 0:
+        regresa 1
+    sino si n < 0:
+        regresa -1
+
+función principal():
+    imprimir(signo(5))

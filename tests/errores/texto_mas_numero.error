@@ -1,0 +1,6 @@
+error: no puedo usar '+' con Texto y Entero
+ --> tests/errores/texto_mas_numero.clb:3:23
+  |
+3 |     imprimir("tengo " + edad + " años")
+  |                       ^
+  = ayuda: para unir un texto con un número, conviértelo con texto(...) o usa llaves: "total: {x}"
