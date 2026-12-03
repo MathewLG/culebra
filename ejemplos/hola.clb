@@ -1,0 +1,8 @@
+# El primer programa de Culebra.
+
+función saludar():
+    imprimir("hola, mundo")
+
+función principal():
+    saludar()
+    imprimir("¡Culebra compila a Rust!")

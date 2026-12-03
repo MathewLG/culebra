@@ -1,0 +1,9 @@
+[package]
+name = "culebra"
+version = "0.1.0"
+edition = "2024"
+description = "Un lenguaje de programación en español que compila a Rust"
+repository = "https://github.com/MathewLG/culebra"
+readme = "README.md"
+
+[dependencies]
