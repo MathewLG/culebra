@@ -5,5 +5,7 @@
 - Comentarios solo donde explican el porqué; nada de comentarios que repiten el código.
 - Sin dependencias externas salvo acuerdo explícito: el compilador se construye solo con la biblioteca estándar de Rust.
 - Cada cambio llega con pruebas. Un error de rustc al compilar código generado es un error de Culebra, nunca del usuario.
+- Si una construcción nueva entra al lenguaje, el generador de `tests/aleatorios.rs` también debe producirla.
+- El comportamiento numérico sigue a Python, incluido cómo se imprime un `Decimal`; ante la duda, la salida de `python3` es la referencia.
 - Antes de subir: `cargo fmt`, `cargo clippy --all-targets -- -D warnings` y `cargo test`.
 - El plan del proyecto (fases e hitos) está en el documento de diseño de Culebra.

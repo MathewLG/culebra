@@ -85,16 +85,42 @@ fn culebra_a_entero(x: f64) -> i64 {
     x.trunc() as i64
 }
 
-/// Muestra un Decimal como Python: 3.0 se escribe "3.0", no "3".
+/// Muestra un Decimal igual que `repr` en Python: los dígitos más cortos que reproducen
+/// el número, en notación normal si el exponente está entre -4 y 15 ("3.0", "0.0001") y
+/// en notación científica fuera de ese rango ("1e+16", "1e-05").
 fn culebra_decimal_a_texto(x: f64) -> String {
     if x.is_nan() {
-        "nan".to_string()
-    } else if x.is_infinite() {
-        if x > 0.0 { "inf".to_string() } else { "-inf".to_string() }
-    } else if x == x.trunc() && x.abs() < 1e16 {
-        format!("{x:.1}")
+        return "nan".to_string();
+    }
+    if x.is_infinite() {
+        return if x > 0.0 { "inf".to_string() } else { "-inf".to_string() };
+    }
+    if x == 0.0 {
+        return if x.is_sign_negative() { "-0.0".to_string() } else { "0.0".to_string() };
+    }
+    // `{:e}` da los dígitos más cortos que reproducen el número, como Python.
+    let cientifico = format!("{x:e}");
+    let (mantisa, exponente) = cientifico.split_once('e').unwrap_or((&cientifico, "0"));
+    let exponente: i32 = exponente.parse().unwrap_or(0);
+    let signo = if x < 0.0 { "-" } else { "" };
+    let digitos: String = mantisa.chars().filter(char::is_ascii_digit).collect();
+    if (-4..16).contains(&exponente) {
+        let enteros = exponente + 1;
+        let cantidad = digitos.len() as i32;
+        let cuerpo = if enteros <= 0 {
+            format!("0.{}{digitos}", "0".repeat((-enteros) as usize))
+        } else if enteros >= cantidad {
+            format!("{digitos}{}.0", "0".repeat((enteros - cantidad) as usize))
+        } else {
+            let (izquierda, derecha) = digitos.split_at(enteros as usize);
+            format!("{izquierda}.{derecha}")
+        };
+        format!("{signo}{cuerpo}")
     } else {
-        format!("{x}")
+        let (primero, resto) = digitos.split_at(1);
+        let mantisa = if resto.is_empty() { primero.to_string() } else { format!("{primero}.{resto}") };
+        let signo_exponente = if exponente < 0 { '-' } else { '+' };
+        format!("{signo}{mantisa}e{signo_exponente}{:02}", exponente.abs())
     }
 }
 
@@ -332,7 +358,8 @@ fn tipo_rust(tipo: Tipo) -> &'static str {
 }
 
 /// El nombre en Rust de una variable de Culebra. Los nombres que Rust reserva, y los que
-/// empiezan como el código generado, llevan un prefijo para no chocar.
+/// empiezan como el código generado, llevan un prefijo para no chocar. Los que ya empiezan
+/// con el prefijo también lo llevan, para que `match` y `v_match` no terminen siendo lo mismo.
 fn variable(nombre: &str) -> String {
     const RESERVADAS: &[&str] = &[
         "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum",
@@ -340,11 +367,12 @@ fn variable(nombre: &str) -> String {
         "mut", "pub", "ref", "return", "self", "Self", "static", "struct", "super", "trait",
         "true", "type", "unsafe", "use", "where", "while", "abstract", "become", "box", "do",
         "final", "macro", "override", "priv", "typeof", "unsized", "virtual", "yield", "try",
-        "gen", "main",
+        "gen", "main", "_",
     ];
     if RESERVADAS.contains(&nombre)
         || nombre.starts_with("cul_")
         || nombre.starts_with("culebra_")
+        || nombre.starts_with("v_")
         || nombre == "Rc"
     {
         format!("v_{nombre}")
@@ -356,6 +384,8 @@ fn variable(nombre: &str) -> String {
 fn expresion_rust(expresion: &Expresion) -> String {
     match &expresion.forma {
         FormaExpresion::Entero(valor) => format!("{valor}_i64"),
+        // Un literal como 1e400 se lee como infinito, que en Rust no tiene sufijo `_f64`.
+        FormaExpresion::Decimal(valor) if valor.is_infinite() => "f64::INFINITY".to_string(),
         FormaExpresion::Decimal(valor) => format!("{valor:?}_f64"),
         FormaExpresion::Booleano(valor) => valor.to_string(),
         FormaExpresion::Texto(partes) => texto_rust(partes),
@@ -534,6 +564,16 @@ mod pruebas {
             .unwrap();
         let cuerpo = generado.find("println!(\"{}\", i)").unwrap();
         assert!(avance < cuerpo);
+    }
+
+    #[test]
+    fn nombres_que_rust_no_acepta_o_que_chocan_con_el_prefijo() {
+        let generado = en_principal(
+            "    _ = 1\n    v_match = 2\n    match = 3\n    imprimir(_, v_match, match)\n",
+        );
+        assert!(generado.contains("let mut v__: i64 = 1_i64;"));
+        assert!(generado.contains("let mut v_v_match: i64 = 2_i64;"));
+        assert!(generado.contains("let mut v_match: i64 = 3_i64;"));
     }
 
     #[test]

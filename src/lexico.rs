@@ -39,6 +39,8 @@ pub enum Tipo {
     MenosIgual,
     PorIgual,
     EntreIgual,
+    EntreEnteroIgual,
+    ResiduoIgual,
     Mas,
     Menos,
     Por,
@@ -253,7 +255,11 @@ fn analizar_linea(
             ('-', Some('=')) => Some((Tipo::MenosIgual, 2)),
             ('*', Some('=')) => Some((Tipo::PorIgual, 2)),
             ('/', Some('=')) => Some((Tipo::EntreIgual, 2)),
+            ('/', Some('/')) if caracteres.get(i + 2) == Some(&'=') => {
+                Some((Tipo::EntreEnteroIgual, 3))
+            }
             ('/', Some('/')) => Some((Tipo::EntreEntero, 2)),
+            ('%', Some('=')) => Some((Tipo::ResiduoIgual, 2)),
             ('=', Some('=')) => Some((Tipo::Igual, 2)),
             ('!', Some('=')) => Some((Tipo::Distinto, 2)),
             ('<', Some('=')) => Some((Tipo::MenorIgual, 2)),
@@ -339,7 +345,7 @@ fn analizar_linea(
     Ok(())
 }
 
-/// Lee un número entero (`42`, `1_000`) o decimal (`2.5`). Devuelve el token y el índice
+/// Lee un número entero (`42`, `1_000`) o decimal (`2.5`, `1e3`). Devuelve el token y el índice
 /// justo después del número.
 fn leer_numero(caracteres: &[char], inicio: usize, linea: usize) -> Result<(Tipo, usize), Error> {
     let posicion = Posicion {
@@ -360,6 +366,30 @@ fn leer_numero(caracteres: &[char], inicio: usize, linea: usize) -> Result<(Tipo
             _ => break,
         }
         i += 1;
+    }
+    // Notación científica como en Python: 1e3, 2.5E-4. Siempre da un Decimal.
+    if matches!(caracteres.get(i), Some('e' | 'E')) {
+        let con_signo = matches!(caracteres.get(i + 1), Some('+' | '-'));
+        let primer_digito = i + 1 + usize::from(con_signo);
+        if caracteres
+            .get(primer_digito)
+            .is_some_and(char::is_ascii_digit)
+        {
+            es_decimal = true;
+            digitos.push('e');
+            if con_signo {
+                digitos.push(caracteres[i + 1]);
+            }
+            i = primer_digito;
+            while let Some(&c) = caracteres.get(i) {
+                match c {
+                    d if d.is_ascii_digit() => digitos.push(d),
+                    '_' => {}
+                    _ => break,
+                }
+                i += 1;
+            }
+        }
     }
     if caracteres.get(i).is_some_and(|c| c.is_alphabetic()) {
         return Err(Error::nuevo(
@@ -545,6 +575,23 @@ mod pruebas {
     }
 
     #[test]
+    fn notacion_cientifica() {
+        assert_eq!(
+            tipos("1e3 2.5E-4 7e+2 1_0e1_0")[..4],
+            [
+                Tipo::Decimal(1000.0),
+                Tipo::Decimal(0.00025),
+                Tipo::Decimal(700.0),
+                Tipo::Decimal(1e11)
+            ]
+        );
+        assert_eq!(
+            analizar("x = 1e").unwrap_err().mensaje,
+            "un número no puede llevar letras pegadas"
+        );
+    }
+
+    #[test]
     fn numero_demasiado_grande() {
         let error = analizar("x = 9223372036854775808").unwrap_err();
         assert_eq!(error.mensaje, "este número no cabe en un Entero");
@@ -553,7 +600,7 @@ mod pruebas {
     #[test]
     fn operadores_de_dos_caracteres() {
         assert_eq!(
-            tipos("// == != <= >= -> += -= *= /=")[..10],
+            tipos("// == != <= >= -> += -= *= /= //= %=")[..12],
             [
                 Tipo::EntreEntero,
                 Tipo::Igual,
@@ -565,6 +612,8 @@ mod pruebas {
                 Tipo::MenosIgual,
                 Tipo::PorIgual,
                 Tipo::EntreIgual,
+                Tipo::EntreEnteroIgual,
+                Tipo::ResiduoIgual,
             ]
         );
     }

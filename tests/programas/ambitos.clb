@@ -1,0 +1,24 @@
+# Cada bloque tiene su propio ámbito: el mismo nombre puede tener otro tipo en un bloque hermano.
+función cambiar(n: Entero) -> Entero:
+    n = n * 10
+    regresa n
+
+función principal():
+    si verdadero:
+        valor = 1
+        imprimir(valor)
+    si verdadero:
+        valor = "uno"
+        imprimir(valor)
+    total = 0
+    para i en rango(3):
+        total += i
+    para i en rango(10, 12):
+        total += i
+    imprimir(total, cambiar(4))
+    contador = 0
+    mientras contador < 3:
+        contador += 1
+        si contador == 2:
+            continuar
+        imprimir("vuelta", contador)

@@ -1,0 +1,3 @@
+función principal():
+    imprimir("antes")
+    imprimir(3037000500 * 3037000500)

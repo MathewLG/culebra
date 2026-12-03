@@ -1,0 +1,2 @@
+función principal():
+    imprimir(entero(10000000000.0 * 10000000000.0))
