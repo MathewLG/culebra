@@ -19,6 +19,8 @@ jobs:
       CULEBRA_ITERACIONES: "20000"
       # Las pruebas diferenciales comparan cada programa con su traducción a Python.
       CULEBRA_EXIGIR_PYTHON: "1"
+      # Los programas de tests/crates también se compilan con cargo y los crates de verdad.
+      CULEBRA_CRATES_RED: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

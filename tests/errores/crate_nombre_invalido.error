@@ -1,0 +1,6 @@
+error: 'Strsim' no es un nombre de crate
+ --> tests/errores/crate_nombre_invalido.clb:1:1
+  |
+1 | usar rust::Strsim
+  | ^
+  = ayuda: los crates se nombran en minúsculas y sin acentos, como strsim

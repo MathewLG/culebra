@@ -3,4 +3,4 @@ error: no existe el módulo es::red
   |
 1 | usar es::red
   | ^
-  = ayuda: por ahora el único módulo es es::archivo
+  = ayuda: los módulos son es::archivo y los crates de Rust, como usar rust::strsim

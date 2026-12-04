@@ -798,6 +798,9 @@ impl Traductor {
                 funcion,
                 argumentos,
             } => format!("_archivo_{funcion}({})", self.expresion(&argumentos[0])),
+            FormaExpresion::Externa { .. } => {
+                unreachable!("traducir_a_python rechaza antes los programas con crates")
+            }
             FormaExpresion::Nada => "None".to_string(),
             FormaExpresion::Algo(valor) => format!("_Algo({})", self.expresion(valor)),
             FormaExpresion::Ok(valor) => format!("_Ok({})", self.expresion(valor)),

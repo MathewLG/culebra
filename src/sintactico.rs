@@ -31,8 +31,9 @@
 //! sus sufijos: llamadas, `.campo`, `.método(...)`, índices `[i]` y `?`.
 
 use crate::ast::{
-    Argumento, Caso, Destino, Enumeracion, Estructura, Expresion, Funcion, OperadorBinario,
-    OperadorUnario, Parametro, ParteTexto, Patron, Programa, Sentencia, TipoEscrito, Uso, Variante,
+    Argumento, Caso, Destino, Enumeracion, Estructura, Expresion, FirmaExterna, Funcion,
+    OperadorBinario, OperadorUnario, Parametro, ParteTexto, Patron, Programa, Sentencia,
+    TipoEscrito, Uso, Variante,
 };
 use crate::error::{Error, Posicion};
 use crate::lexico::{self, Tipo, Token};
@@ -75,8 +76,55 @@ impl Analizador<'_> {
                         self.avanzar();
                         ruta.push(self.nombre("el nombre de un módulo después de ::")?);
                     }
+                    let version = match &self.ver().tipo {
+                        Tipo::Texto(partes) => match partes.as_slice() {
+                            [crate::lexico::ParteTexto::Literal(version)] => {
+                                let version = version.clone();
+                                self.avanzar();
+                                Some(version)
+                            }
+                            _ => {
+                                return Err(Error::nuevo(
+                                    "la versión de un crate no puede llevar expresiones entre llaves",
+                                    self.ver().posicion,
+                                ));
+                            }
+                        },
+                        _ => None,
+                    };
                     self.esperar(Tipo::NuevaLinea, "el fin de la línea de usar")?;
-                    usos.push(Uso { ruta, posicion });
+                    let mut funciones = Vec::new();
+                    if self.ver().tipo == Tipo::Indentar {
+                        self.avanzar();
+                        while !matches!(self.ver().tipo, Tipo::Desindentar | Tipo::Fin) {
+                            if self.ver().tipo == Tipo::NuevaLinea {
+                                self.avanzar();
+                                continue;
+                            }
+                            let posicion = self.ver().posicion;
+                            self.esperar(
+                                Tipo::Funcion,
+                                "la firma de una función del crate, como función nombre(x: Texto) -> Entero",
+                            )?;
+                            let (nombre, parametros, retorno) = self.firma()?;
+                            self.esperar(Tipo::NuevaLinea, "el fin de la firma")?;
+                            funciones.push(FirmaExterna {
+                                nombre,
+                                parametros,
+                                retorno,
+                                posicion,
+                            });
+                        }
+                        if self.ver().tipo == Tipo::Desindentar {
+                            self.avanzar();
+                        }
+                    }
+                    usos.push(Uso {
+                        ruta,
+                        version,
+                        funciones,
+                        posicion,
+                    });
                 }
                 _ => {
                     return Err(Error::nuevo(
@@ -172,6 +220,20 @@ impl Analizador<'_> {
     fn funcion(&mut self) -> Result<Funcion, Error> {
         let posicion = self.ver().posicion;
         self.esperar(Tipo::Funcion, "la palabra función")?;
+        let (nombre, parametros, retorno) = self.firma()?;
+        self.esperar(Tipo::DosPuntos, "':' al final de la línea de la función")?;
+        let cuerpo = self.bloque("la función")?;
+        Ok(Funcion {
+            nombre,
+            parametros,
+            retorno,
+            cuerpo,
+            posicion,
+        })
+    }
+
+    /// El nombre, los parámetros y el tipo de regreso de una función, después de `función`.
+    fn firma(&mut self) -> Result<(String, Vec<Parametro>, Option<TipoEscrito>), Error> {
         let nombre = self.nombre("el nombre de la función")?;
         self.esperar(Tipo::ParenIzq, "'(' después del nombre de la función")?;
         let mut parametros = Vec::new();
@@ -189,15 +251,7 @@ impl Analizador<'_> {
         } else {
             None
         };
-        self.esperar(Tipo::DosPuntos, "':' al final de la línea de la función")?;
-        let cuerpo = self.bloque("la función")?;
-        Ok(Funcion {
-            nombre,
-            parametros,
-            retorno,
-            cuerpo,
-            posicion,
-        })
+        Ok((nombre, parametros, retorno))
     }
 
     /// Un nombre con su tipo: un parámetro de función o un campo de estructura (`que`).
@@ -1210,6 +1264,36 @@ mod pruebas {
             Sentencia::Asignacion { valor, .. } => valor,
             otra => panic!("esperaba una asignación: {otra:?}"),
         }
+    }
+
+    #[test]
+    fn usar_un_crate_con_version_y_firmas() {
+        let p = programa(
+            "usar rust::strsim \"0.11\"\n    función levenshtein(a: Texto, b: Texto) -> Entero\n\n    función limpiar()\nfunción principal():\n    imprimir(1)\n",
+        )
+        .unwrap();
+        let uso = &p.usos[0];
+        assert_eq!(uso.ruta, ["rust", "strsim"]);
+        assert_eq!(uso.version.as_deref(), Some("0.11"));
+        let nombres: Vec<&str> = uso.funciones.iter().map(|f| f.nombre.as_str()).collect();
+        assert_eq!(nombres, ["levenshtein", "limpiar"]);
+        assert_eq!(uso.funciones[0].parametros.len(), 2);
+        assert!(uso.funciones[1].retorno.is_none());
+        assert_eq!(p.funciones.len(), 1);
+    }
+
+    #[test]
+    fn para_en_secuencia_se_separa_de_la_coleccion() {
+        let Sentencia::Para {
+            iterable,
+            en_secuencia,
+            ..
+        } = cuerpo("    para i en rango(3) en secuencia:\n        imprimir(i)\n").remove(0)
+        else {
+            panic!("esperaba un para");
+        };
+        assert!(en_secuencia);
+        assert!(matches!(iterable, Expresion::Llamada { .. }));
     }
 
     /// Muestra una expresión con paréntesis explícitos para revisar la precedencia.

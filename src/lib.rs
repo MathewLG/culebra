@@ -20,13 +20,27 @@ use error::Error;
 /// Traduce el código de un archivo `.clb` a código Rust. `archivo` solo se usa para los
 /// comentarios del código generado.
 pub fn compilar_a_rust(fuente: &str, archivo: &str) -> Result<String, Error> {
+    Ok(compilar(fuente, archivo)?.rust)
+}
+
+/// El resultado de compilar: el código Rust y los crates que necesita.
+pub struct Compilado {
+    pub rust: String,
+    /// Si no está vacío, el programa se construye con cargo en lugar de rustc.
+    pub crates: Vec<ir::Crate>,
+}
+
+pub fn compilar(fuente: &str, archivo: &str) -> Result<Compilado, Error> {
     let fuente = normalizar(fuente);
     let tokens = lexico::analizar(&fuente)?;
     let programa = sintactico::analizar(&tokens)?;
     let mut revisado = semantico::revisar(&programa)?;
     propiedad::prestar_parametros(&mut revisado);
     propiedad::mover_ultimos_usos(&mut revisado);
-    Ok(generador::generar(&revisado, archivo))
+    Ok(Compilado {
+        rust: generador::generar(&revisado, archivo),
+        crates: revisado.crates.clone(),
+    })
 }
 
 /// Cuántas lecturas de valores compartidos tiene el programa y cuántas se mueven en lugar
@@ -60,6 +74,16 @@ pub fn traducir_a_python(fuente: &str, archivo: &str) -> Result<String, Error> {
     let tokens = lexico::analizar(&fuente)?;
     let programa = sintactico::analizar(&tokens)?;
     let revisado = semantico::revisar(&programa)?;
+    if let Some(usado) = revisado.crates.first() {
+        return Err(Error::nuevo(
+            format!(
+                "el programa usa el crate de Rust {}, que no existe en Python",
+                usado.nombre
+            ),
+            usado.posicion,
+        )
+        .con_ayuda("un programa con crates de Rust solo se puede compilar, no traducir"));
+    }
     Ok(python::traducir(&revisado, archivo))
 }
 

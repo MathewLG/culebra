@@ -59,9 +59,19 @@ impl Tipo {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Programa {
+    /// Los crates de Rust que usa el programa: si hay alguno, se compila con cargo.
+    pub crates: Vec<Crate>,
     pub estructuras: Vec<Estructura>,
     pub enumeraciones: Vec<Enumeracion>,
     pub funciones: Vec<Funcion>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Crate {
+    pub nombre: String,
+    /// La versión tal como la entiende cargo; `*` si el programa no la dio.
+    pub version: String,
+    pub posicion: crate::error::Posicion,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -230,6 +240,13 @@ pub enum FormaExpresion {
         lista: Box<Expresion>,
         clave: Option<(String, Box<Expresion>)>,
         descendente: Box<Expresion>,
+    },
+    /// Una función de un crate de Rust, declarada bajo su `usar rust::...`. Los argumentos ya
+    /// tienen el tipo de la firma.
+    Externa {
+        modulo: String,
+        funcion: String,
+        argumentos: Vec<Expresion>,
     },
     /// Una función del módulo `archivo`, por su nombre sin acentos.
     Archivo {

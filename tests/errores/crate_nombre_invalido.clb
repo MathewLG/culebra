@@ -1,0 +1,4 @@
+usar rust::Strsim
+
+función principal():
+    imprimir(1)

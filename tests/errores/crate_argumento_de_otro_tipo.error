@@ -1,0 +1,5 @@
+error: el parámetro 'b' de 'strsim.levenshtein' es Texto y le diste un Entero
+ --> tests/errores/crate_argumento_de_otro_tipo.clb:5:41
+  |
+5 |     imprimir(strsim.levenshtein("gato", 3))
+  |                                         ^

@@ -1,0 +1,6 @@
+error: un parámetro de una función de crate no puede ser Lista[Texto]
+ --> tests/errores/crate_tipo_sin_frontera.clb:2:25
+  |
+2 |     función levenshtein(a: Lista[Texto], b: Texto) -> Entero
+  |                         ^
+  = ayuda: por ahora solo pasan Entero, Decimal, Texto y Booleano

@@ -1,0 +1,21 @@
+# Usa el crate strsim para medir qué tan parecidas son dos palabras.
+usar rust::strsim "0.11"
+    función levenshtein(a: Texto, b: Texto) -> Entero
+    función jaro_winkler(a: Texto, b: Texto) -> Decimal
+
+función mas_parecida(palabra: Texto, opciones: Lista[Texto]) -> Texto:
+    mejor = opciones[0]
+    menor = strsim.levenshtein(palabra, mejor)
+    para opcion en opciones:
+        distancia = strsim.levenshtein(palabra, opcion)
+        si distancia < menor:
+            mejor = opcion
+            menor = distancia
+    regresa mejor
+
+función principal():
+    imprimir(strsim.levenshtein("gato", "pato"))
+    imprimir(strsim.levenshtein(a = "caza", b = "casa"))
+    imprimir(mas_parecida("funcion", ["función", "mientras", "regresa"]))
+    similitud = strsim.jaro_winkler("martha", "marhta")
+    imprimir(similitud > 0.9)
