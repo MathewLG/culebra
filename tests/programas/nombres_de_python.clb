@@ -7,3 +7,6 @@ función principal():
     match(1)
     print = "no es print"
     imprimir(print)
+    lista: Lista[Entero] = [match(5)]
+    match: Entero = 3
+    imprimir(lista, match)

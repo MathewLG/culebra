@@ -344,7 +344,8 @@ impl Analizador<'_> {
                     && !matches!(
                         self.ver_siguiente().tipo,
                         Tipo::ParenIzq | Tipo::Punto | Tipo::CorcheteIzq
-                    ) =>
+                    )
+                    && !self.es_declaracion_con_tipo() =>
             {
                 Err(self.palabra_de_python(&nombre))
             }
@@ -965,6 +966,15 @@ impl Analizador<'_> {
     fn ver(&self) -> &Token {
         // El análisis léxico siempre termina con `Fin`, así que el último token existe.
         &self.tokens[self.actual.min(self.tokens.len() - 1)]
+    }
+
+    /// `nombre: Tipo = valor`, a diferencia de `else:` al final de una línea.
+    fn es_declaracion_con_tipo(&self) -> bool {
+        self.ver_siguiente().tipo == Tipo::DosPuntos
+            && self
+                .tokens
+                .get(self.actual + 2)
+                .is_some_and(|token| token.tipo != Tipo::NuevaLinea)
     }
 
     fn anterior(&self) -> Option<&Tipo> {
