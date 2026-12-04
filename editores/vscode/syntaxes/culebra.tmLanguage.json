@@ -1,0 +1,115 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Culebra",
+  "scopeName": "source.culebra",
+  "patterns": [
+    { "include": "#comentario" },
+    { "include": "#texto" },
+    { "include": "#definicion" },
+    { "include": "#expresion" }
+  ],
+  "repository": {
+    "comentario": {
+      "name": "comment.line.number-sign.culebra",
+      "match": "#.*$"
+    },
+    "definicion": {
+      "patterns": [
+        {
+          "match": "\\b(funci[oó]n)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+          "captures": {
+            "1": { "name": "storage.type.function.culebra" },
+            "2": { "name": "entity.name.function.culebra" }
+          }
+        },
+        {
+          "match": "\\b(estructura|enumeraci[oó]n)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+          "captures": {
+            "1": { "name": "storage.type.culebra" },
+            "2": { "name": "entity.name.type.culebra" }
+          }
+        },
+        {
+          "match": "\\b(usar)\\s+((?:[\\p{L}_][\\p{L}\\p{N}_]*)(?:::[\\p{L}_][\\p{L}\\p{N}_]*)*)",
+          "captures": {
+            "1": { "name": "keyword.control.import.culebra" },
+            "2": { "name": "entity.name.namespace.culebra" }
+          }
+        },
+        {
+          "match": "^\\s*(importar)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+          "captures": {
+            "1": { "name": "keyword.control.import.culebra" },
+            "2": { "name": "entity.name.namespace.culebra" }
+          }
+        }
+      ]
+    },
+    "expresion": {
+      "patterns": [
+        { "include": "#comentario" },
+        { "include": "#texto" },
+        {
+          "name": "keyword.control.culebra",
+          "match": "\\b(regresa|si|sino|mientras|para|en|romper|continuar|coincidir|caso)\\b"
+        },
+        {
+          "name": "keyword.operator.logical.culebra",
+          "match": "\\b(y|o|no)\\b"
+        },
+        {
+          "name": "constant.language.culebra",
+          "match": "\\b(verdadero|falso|nada)\\b"
+        },
+        {
+          "name": "support.type.culebra",
+          "match": "\\b(Entero|Decimal|Texto|Booleano|Nada|Lista|Diccionario|Opci[oó]n|Resultado)\\b"
+        },
+        {
+          "name": "entity.name.type.culebra",
+          "match": "\\b\\p{Lu}[\\p{L}\\p{N}_]*\\b"
+        },
+        {
+          "name": "constant.numeric.culebra",
+          "match": "\\b\\d[\\d_]*(\\.\\d[\\d_]*)?([eE][+-]?\\d+)?\\b"
+        },
+        {
+          "match": "\\b([\\p{L}_][\\p{L}\\p{N}_]*)\\s*(?=\\()",
+          "captures": {
+            "1": { "name": "entity.name.function.call.culebra" }
+          }
+        },
+        {
+          "name": "keyword.operator.culebra",
+          "match": "->|==|!=|<=|>=|\\+=|-=|\\*=|/=|//|\\*\\*|[-+*/%<>=]"
+        }
+      ]
+    },
+    "texto": {
+      "name": "string.quoted.double.culebra",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [
+        {
+          "name": "constant.character.escape.culebra",
+          "match": "\\\\.|\\{\\{|\\}\\}"
+        },
+        {
+          "name": "meta.interpolation.culebra",
+          "begin": "\\{",
+          "end": "\\}",
+          "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.culebra" } },
+          "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.culebra" } },
+          "contentName": "source.culebra.embedded",
+          "patterns": [
+            {
+              "name": "storage.modifier.format.culebra",
+              "match": ":[^}]*(?=\\})"
+            },
+            { "include": "#expresion" }
+          ]
+        }
+      ]
+    }
+  }
+}
