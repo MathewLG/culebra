@@ -1,0 +1,3 @@
+función principal():
+    numeros = [3, 1, 2]
+    numeros.push(4)

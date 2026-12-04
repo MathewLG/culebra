@@ -30,7 +30,7 @@ Culebra traduce tu programa a Rust y deja que el compilador de Rust lo convierta
 
 ## Estado
 
-**Fase 1: núcleo del lenguaje.** Lo que ya funciona:
+**Fase 2: datos (en curso).** Lo que ya funciona:
 
 - **Tipos:** `Entero` (64 bits), `Decimal`, `Texto` y `Booleano` (`verdadero`, `falso`).
 - **Variables:** se crean al asignarlas (`total = 0`) y conservan su tipo. También `+=`, `-=`, `*=`, `/=`, `//=` y `%=`.
@@ -40,11 +40,17 @@ Culebra traduce tu programa a Rust y deja que el compilador de Rust lo convierta
 - **Operaciones** como en Python: `/` siempre da `Decimal`, `//` redondea hacia abajo y `%` toma el signo del divisor. Un `Entero` se convierte solo a `Decimal` cuando se mezclan.
 - **Textos** con expresiones entre llaves: `"tengo {edad} años"`, y `{{` para una llave literal.
 - **Funciones integradas:** `imprimir`, `texto`, `entero`, `decimal`, `longitud` y `rango`.
+- **Listas:** `numeros = [3, 1, 2]`, `Lista[Texto]()` para una vacía, `numeros[0]`, `numeros[-1]`, `para n en numeros:`, `x en numeros`, y los métodos `agregar`, `sacar`, `insertar`, `ordenar`, `invertir`, `limpiar`, `copiar`, `posicion` y `contar`.
+- **Estructuras** con campos tipados, que se crean como una llamada (`Punto(1, 2)` o `Punto(z = 2, x = 1)`) y se leen y cambian con `p.x`.
+- **Métodos de Texto:** `minúsculas`, `mayúsculas`, `recortar`, `separar`, `reemplazar`, `empieza_con`, `termina_con`, `buscar`, `contar` y `unir`. También `texto[0]` y `para letra en texto:`.
+- **Argumentos con nombre** en funciones y estructuras: `area(alto = 2, ancho = 3)`.
 - **Errores al ejecutar en español:** división entre cero y desbordes de `Entero` detienen el programa con un mensaje claro, en lugar de dar un resultado equivocado.
 
 Las palabras clave aceptan acento o no (`función` o `funcion`). Como `y`, `o` y `no` son palabras clave, no se pueden usar como nombres de variable.
 
-Lo que sigue: estructuras, listas, diccionarios y `coincidir` (fase 2).
+Como en Python, una lista o una estructura se comparte: después de `b = a`, un cambio en `b` también se ve en `a`. `imprimir` las muestra igual que Python: `[1, 2.5, 'hola']`, `Punto(x=1.0, z=2.0)`.
+
+Lo que sigue en la fase 2: enumeraciones, `coincidir`, `Opción`, `Resultado`, diccionarios y funciones anónimas.
 
 ## Uso
 

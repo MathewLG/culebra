@@ -1,0 +1,5 @@
+error: todos los elementos de una lista deben ser del mismo tipo: se esperaba Entero y este es Texto
+ --> tests/errores/lista_mezclada.clb:2:17
+  |
+2 |     cosas = [1, "dos", 3]
+  |                 ^

@@ -1,0 +1,4 @@
+función principal():
+    imprimir("antes")
+    l = ["a"]
+    imprimir(l.posicion("b"))

@@ -1,0 +1,13 @@
+función principal():
+    frase = "  El Ñandú corre RÁPIDO  "
+    imprimir("[" + frase.recortar() + "]")
+    imprimir(frase.minúsculas(), frase.mayusculas())
+    palabras = frase.separar()
+    imprimir(palabras, longitud(palabras))
+    imprimir("a,b,,c".separar(","))
+    imprimir("-".unir(palabras), "".unir(["x", "y"]))
+    imprimir("banana".reemplazar("an", "AN"), "abc".reemplazar("", "-"))
+    imprimir("banana".empieza_con("ba"), "banana".termina_con("na"), "banana".termina_con("x"))
+    imprimir("ñandú".buscar("dú"), "banana".buscar("x"), "banana".contar("a"), "abc".contar(""))
+    imprimir("and" en "ñandú", "x" no en "ñandú")
+    imprimir("línea".mayúsculas()[0])

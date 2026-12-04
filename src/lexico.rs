@@ -18,6 +18,7 @@ pub enum Tipo {
     En,
     Romper,
     Continuar,
+    Estructura,
     Verdadero,
     Falso,
     Y,
@@ -31,6 +32,9 @@ pub enum Tipo {
     // Símbolos
     ParenIzq,
     ParenDer,
+    CorcheteIzq,
+    CorcheteDer,
+    Punto,
     DosPuntos,
     Coma,
     Flecha,
@@ -86,6 +90,7 @@ fn palabra_clave(palabra: &str) -> Option<Tipo> {
         "en" => Tipo::En,
         "romper" => Tipo::Romper,
         "continuar" => Tipo::Continuar,
+        "estructura" => Tipo::Estructura,
         "verdadero" => Tipo::Verdadero,
         "falso" => Tipo::Falso,
         "y" => Tipo::Y,
@@ -95,11 +100,29 @@ fn palabra_clave(palabra: &str) -> Option<Tipo> {
     })
 }
 
+/// Un paréntesis o corchete abierto que todavía no se cierra. Mientras haya alguno, la
+/// línea lógica continúa en la siguiente.
+#[derive(Debug, Clone, Copy)]
+struct Abierto {
+    caracter: char,
+    posicion: Posicion,
+}
+
+fn sin_cerrar(abierto: &Abierto) -> Error {
+    if abierto.caracter == '(' {
+        Error::nuevo("este paréntesis nunca se cerró", abierto.posicion)
+            .con_ayuda("agrega el ')' que le corresponde")
+    } else {
+        Error::nuevo("este corchete nunca se cerró", abierto.posicion)
+            .con_ayuda("agrega el ']' que le corresponde")
+    }
+}
+
 pub fn analizar(fuente: &str) -> Result<Vec<Token>, Error> {
     let mut tokens = Vec::new();
     // Columnas de inicio de cada nivel abierto; el nivel base es 0.
     let mut niveles: Vec<usize> = vec![0];
-    let mut parentesis_abiertos: Vec<Posicion> = Vec::new();
+    let mut parentesis_abiertos: Vec<Abierto> = Vec::new();
     let mut ultima_linea = 1;
 
     for (indice, linea) in fuente.lines().enumerate() {
@@ -177,9 +200,8 @@ pub fn analizar(fuente: &str) -> Result<Vec<Token>, Error> {
         }
     }
 
-    if let Some(posicion) = parentesis_abiertos.first() {
-        return Err(Error::nuevo("este paréntesis nunca se cerró", *posicion)
-            .con_ayuda("agrega el ')' que le corresponde"));
+    if let Some(abierto) = parentesis_abiertos.first() {
+        return Err(sin_cerrar(abierto));
     }
 
     let final_archivo = Posicion {
@@ -213,12 +235,10 @@ pub fn analizar_fragmento(fuente: &str, inicio: Posicion) -> Result<Vec<Token>, 
             error
         },
     )?;
-    if let Some(posicion) = parentesis.first() {
-        let posicion = Posicion {
-            linea: posicion.linea,
-            columna: posicion.columna + corrimiento,
-        };
-        return Err(Error::nuevo("este paréntesis nunca se cerró", posicion));
+    if let Some(abierto) = parentesis.first() {
+        let mut error = sin_cerrar(abierto);
+        error.posicion.columna += corrimiento;
+        return Err(error);
     }
     for token in &mut tokens {
         token.posicion.columna += corrimiento;
@@ -239,7 +259,7 @@ fn analizar_linea(
     desde: usize,
     linea: usize,
     tokens: &mut Vec<Token>,
-    parentesis: &mut Vec<Posicion>,
+    parentesis: &mut Vec<Abierto>,
 ) -> Result<(), Error> {
     let mut i = desde;
     while i < caracteres.len() {
@@ -285,23 +305,57 @@ fn analizar_linea(
         match c {
             ' ' | '\t' => i += 1,
             '#' => break,
-            '(' => {
-                parentesis.push(posicion);
-                tokens.push(Token {
-                    tipo: Tipo::ParenIzq,
+            '(' | '[' => {
+                parentesis.push(Abierto {
+                    caracter: c,
                     posicion,
                 });
+                let tipo = if c == '(' {
+                    Tipo::ParenIzq
+                } else {
+                    Tipo::CorcheteIzq
+                };
+                tokens.push(Token { tipo, posicion });
                 i += 1;
             }
-            ')' => {
-                if parentesis.pop().is_none() {
-                    return Err(Error::nuevo(
-                        "este ')' no cierra ningún paréntesis",
-                        posicion,
-                    ));
+            ')' | ']' => {
+                let esperado = if c == ')' { '(' } else { '[' };
+                match parentesis.pop() {
+                    None => {
+                        let que = if c == ')' {
+                            "ningún paréntesis"
+                        } else {
+                            "ningún corchete"
+                        };
+                        return Err(Error::nuevo(
+                            format!("este '{c}' no cierra {que}"),
+                            posicion,
+                        ));
+                    }
+                    Some(abierto) if abierto.caracter != esperado => {
+                        let cierre = if abierto.caracter == '(' { ')' } else { ']' };
+                        return Err(Error::nuevo(
+                            format!(
+                                "este '{c}' no corresponde al '{}' de la columna {}",
+                                abierto.caracter, abierto.posicion.columna
+                            ),
+                            posicion,
+                        )
+                        .con_ayuda(format!("cierra primero con '{cierre}'")));
+                    }
+                    Some(_) => {}
                 }
+                let tipo = if c == ')' {
+                    Tipo::ParenDer
+                } else {
+                    Tipo::CorcheteDer
+                };
+                tokens.push(Token { tipo, posicion });
+                i += 1;
+            }
+            '.' => {
                 tokens.push(Token {
-                    tipo: Tipo::ParenDer,
+                    tipo: Tipo::Punto,
                     posicion,
                 });
                 i += 1;

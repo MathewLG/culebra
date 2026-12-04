@@ -6,7 +6,7 @@
 
 use crate::ast::{OperadorBinario, OperadorUnario};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Tipo {
     Entero,
     Decimal,
@@ -14,27 +14,47 @@ pub enum Tipo {
     Booleano,
     /// Lo que regresa una función que no regresa nada.
     Nada,
+    Lista(Box<Tipo>),
+    /// Una `estructura` definida en el programa, por su nombre.
+    Estructura(String),
 }
 
 impl Tipo {
-    pub fn nombre(self) -> &'static str {
+    pub fn nombre(&self) -> String {
         match self {
-            Tipo::Entero => "Entero",
-            Tipo::Decimal => "Decimal",
-            Tipo::Texto => "Texto",
-            Tipo::Booleano => "Booleano",
-            Tipo::Nada => "Nada",
+            Tipo::Entero => "Entero".to_string(),
+            Tipo::Decimal => "Decimal".to_string(),
+            Tipo::Texto => "Texto".to_string(),
+            Tipo::Booleano => "Booleano".to_string(),
+            Tipo::Nada => "Nada".to_string(),
+            Tipo::Lista(elemento) => format!("Lista[{}]", elemento.nombre()),
+            Tipo::Estructura(nombre) => nombre.clone(),
         }
     }
 
-    pub fn es_numero(self) -> bool {
+    pub fn es_numero(&self) -> bool {
         matches!(self, Tipo::Entero | Tipo::Decimal)
+    }
+
+    /// Los valores pequeños se copian; los demás se comparten contando referencias.
+    pub fn es_copia(&self) -> bool {
+        matches!(
+            self,
+            Tipo::Entero | Tipo::Decimal | Tipo::Booleano | Tipo::Nada
+        )
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Programa {
+    pub estructuras: Vec<Estructura>,
     pub funciones: Vec<Funcion>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Estructura {
+    pub nombre: String,
+    pub campos: Vec<(String, Tipo)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -64,6 +84,19 @@ pub enum FormaSentencia {
         nombre: String,
         valor: Expresion,
     },
+    /// `lista[indice] = valor`. En `lista[indice] += x`, `valor` usa [`FormaExpresion::Actual`]
+    /// para el valor que había, y el objeto y el índice se evalúan una sola vez.
+    AsignarIndice {
+        objeto: Expresion,
+        indice: Expresion,
+        valor: Expresion,
+    },
+    /// `objeto.campo = valor`, con la misma regla para `+=` que `AsignarIndice`.
+    AsignarCampo {
+        objeto: Expresion,
+        campo: String,
+        valor: Expresion,
+    },
     Si {
         ramas: Vec<(Expresion, Vec<Sentencia>)>,
         sino: Option<Vec<Sentencia>>,
@@ -78,6 +111,13 @@ pub enum FormaSentencia {
         inicio: Expresion,
         fin: Expresion,
         paso: Option<Expresion>,
+        cuerpo: Vec<Sentencia>,
+    },
+    /// `para variable en coleccion`, sobre una `Lista` o las letras de un `Texto`. Como en
+    /// Python, si el cuerpo agrega elementos a la lista, el ciclo también los recorre.
+    ParaEn {
+        variable: String,
+        coleccion: Expresion,
         cuerpo: Vec<Sentencia>,
     },
     Regresa(Option<Expresion>),
@@ -98,8 +138,35 @@ pub enum FormaExpresion {
     Texto(Vec<Parte>),
     Booleano(bool),
     Variable(String),
+    /// En una asignación compuesta a un elemento o campo, el valor que había antes.
+    Actual,
+    /// Llamada a una función del programa. `argumentos` va en el orden de los parámetros;
+    /// `orden`, si existe, es el orden en que se escribieron (y se deben evaluar).
     Llamada {
         nombre: String,
+        argumentos: Vec<Expresion>,
+        orden: Option<Vec<usize>>,
+    },
+    /// `[a, b]` o una lista vacía; el tipo de la expresión dice de qué son los elementos.
+    Lista(Vec<Expresion>),
+    /// Crea una estructura. Los campos van en el orden en que se escribieron.
+    Construir {
+        estructura: String,
+        campos: Vec<(String, Expresion)>,
+    },
+    Campo {
+        objeto: Box<Expresion>,
+        campo: String,
+    },
+    /// `lista[i]` o `texto[i]`, con índices negativos como en Python.
+    Indice {
+        objeto: Box<Expresion>,
+        indice: Box<Expresion>,
+    },
+    /// Un método integrado de `Lista` o `Texto`, por su nombre sin acentos.
+    Metodo {
+        objeto: Box<Expresion>,
+        metodo: String,
         argumentos: Vec<Expresion>,
     },
     Imprimir(Vec<Expresion>),

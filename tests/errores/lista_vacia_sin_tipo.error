@@ -1,0 +1,6 @@
+error: no sé de qué tipo es esta lista vacía
+ --> tests/errores/lista_vacia_sin_tipo.clb:2:15
+  |
+2 |     numeros = []
+  |               ^
+  = ayuda: créala con su tipo, por ejemplo: numeros = Lista[Entero]()

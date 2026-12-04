@@ -1,0 +1,6 @@
+error: Punto no tiene el campo 'w'
+ --> tests/errores/campo_inexistente.clb:7:16
+  |
+7 |     imprimir(p.w)
+  |                ^
+  = ayuda: sus campos son: x, z

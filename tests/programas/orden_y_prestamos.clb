@@ -1,0 +1,33 @@
+# Casos donde el orden de evaluación importa o donde un préstamo mal soltado tronaría.
+estructura Caja:
+    valor: Entero
+    lista: Lista[Entero]
+
+función incrementar(c: Caja) -> Entero:
+    c.valor += 1
+    regresa c.valor
+
+función marca(t: Texto, n: Entero) -> Entero:
+    imprimir(t)
+    regresa n
+
+función resta(a: Entero, b: Entero) -> Entero:
+    regresa a - b
+
+función principal():
+    c = Caja(1, [1])
+    imprimir(incrementar(c) + c.valor)
+    c.valor = incrementar(c) * 10
+    c.lista.agregar(c.lista[0] + longitud(c.lista))
+    c.lista[0] = incrementar(c)
+    c.valor += incrementar(c)
+    l = [1, 2]
+    l.agregar(l[0])
+    l[l[0]] += l.sacar()
+    para x en c.lista:
+        c.lista[0] += x
+    imprimir(c, l)
+    imprimir(resta(b = marca("b", 1), a = marca("a", 10)))
+    l[marca("índice", 0)] = marca("valor", 5)
+    l[marca("índice", 0)] += marca("valor", 5)
+    imprimir(l)

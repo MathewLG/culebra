@@ -1,0 +1,5 @@
+error: el campo 'x' ya recibió un valor
+ --> tests/errores/argumento_con_nombre_repetido.clb:6:18
+  |
+6 |     p = Punto(1, x = 2)
+  |                  ^

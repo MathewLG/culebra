@@ -1,0 +1,65 @@
+función suma(numeros: Lista[Entero]) -> Entero:
+    total = 0
+    para n en numeros:
+        total += n
+    regresa total
+
+función duplicar(numeros: Lista[Entero]):
+    para i en rango(longitud(numeros)):
+        numeros[i] *= 2
+
+función principal():
+    numeros = [3, 1, 2]
+    imprimir(numeros, longitud(numeros), suma(numeros))
+    numeros.agregar(10)
+    numeros.insertar(0, -5)
+    numeros.insertar(100, 99)
+    imprimir(numeros)
+    imprimir(numeros[0], numeros[-1], numeros[2])
+    numeros[1] = 7
+    numeros[-1] += 1
+    imprimir(numeros)
+    numeros.ordenar()
+    imprimir(numeros)
+    numeros.invertir()
+    imprimir(numeros)
+    imprimir(numeros.sacar(), numeros.sacar(0), numeros)
+    imprimir(7 en numeros, 8 en numeros, 8 no en numeros)
+    imprimir(numeros.posicion(2), numeros.contar(7))
+
+    # Dos variables apuntan a la misma lista, como en Python.
+    otra = numeros
+    otra.agregar(1)
+    imprimir(numeros)
+    copia = numeros.copiar()
+    copia.limpiar()
+    imprimir(numeros, copia)
+    duplicar(numeros)
+    imprimir(numeros)
+
+    decimales = [1, 2.5]
+    imprimir(decimales)
+    textos = ["hola", "it's", "a\"b", "dos\nlíneas"]
+    imprimir(textos)
+    imprimir("{textos[0]} tiene {longitud(textos[0])} letras")
+    vacia = Lista[Texto]()
+    imprimir(vacia, longitud(vacia), vacia == Lista[Texto]())
+    vacia = []
+    imprimir([1, 2] == [1, 2], [1, 2] != [2, 1], texto([verdadero, falso]))
+
+    matriz = [[1, 2], [3, 4]]
+    matriz[1][0] = 30
+    matriz[0].agregar(5)
+    imprimir(matriz, matriz[1][0])
+
+    # Recorrer mientras la lista crece: como en Python, también recorre lo nuevo.
+    crece = [1]
+    para x en crece:
+        si x < 4:
+            crece.agregar(x + 1)
+    imprimir(crece)
+
+    palabras = Lista[Texto]()
+    para letra en "ñandú":
+        palabras.agregar(letra)
+    imprimir(palabras, "ñandú"[0], "ñandú"[-1])

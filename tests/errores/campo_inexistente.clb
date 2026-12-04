@@ -1,0 +1,7 @@
+estructura Punto:
+    x: Decimal
+    z: Decimal
+
+función principal():
+    p = Punto(1, 2)
+    imprimir(p.w)

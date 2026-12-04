@@ -3,8 +3,12 @@
 //! - Cada función de Culebra se vuelve una función de Rust con el prefijo `cul_`, y las
 //!   funciones de apoyo usan el prefijo `culebra_`, para que ningún nombre del usuario
 //!   choque con Rust ni con el código de apoyo.
-//! - En esta fase todo `Texto` es un `Rc<str>`: se comparte contando referencias. El
+//! - En esta fase todo valor grande se comparte contando referencias: un `Texto` es un
+//!   `Rc<str>`, y una `Lista` o una estructura es un `Rc<RefCell<...>>`, porque en Culebra,
+//!   como en Python, dos variables pueden apuntar a la misma lista y ver sus cambios. El
 //!   análisis de propiedad de la fase 4 reemplazará esos conteos por movimientos y préstamos.
+//! - Nunca se queda un préstamo del `RefCell` vivo mientras corre código del usuario: las
+//!   lecturas pasan por funciones de apoyo que sueltan el préstamo al regresar.
 //! - Las operaciones con `Entero` revisan desbordes y divisiones entre cero, y fallan con
 //!   un mensaje en español en lugar del pánico en inglés de Rust.
 //! - Antes de cada sentencia va un comentario con su línea en el archivo `.clb`.
@@ -13,10 +17,12 @@ use std::fmt::Write;
 
 use crate::ast::{OperadorBinario, OperadorUnario};
 use crate::ir::{
-    Expresion, FormaExpresion, FormaSentencia, Funcion, Parte, Programa, Sentencia, Tipo,
+    Estructura, Expresion, FormaExpresion, FormaSentencia, Funcion, Parte, Programa, Sentencia,
+    Tipo,
 };
 
-const APOYO: &str = r#"use std::rc::Rc;
+const APOYO: &str = r#"use std::cell::RefCell;
+use std::rc::Rc;
 
 fn culebra_falla(mensaje: &str) -> ! {
     panic!("{}", mensaje)
@@ -134,6 +140,242 @@ fn culebra_unir(a: &str, b: &str) -> Rc<str> {
     unido.push_str(b);
     Rc::from(unido)
 }
+
+/// Cómo se muestra un valor: `mostrar` es lo que imprime `imprimir`, y `repr` es como
+/// aparece dentro de una lista o una estructura (los textos llevan comillas), igual que en Python.
+trait CulebraMostrar {
+    fn mostrar(&self) -> String;
+    fn repr(&self) -> String {
+        self.mostrar()
+    }
+}
+
+impl CulebraMostrar for i64 {
+    fn mostrar(&self) -> String {
+        self.to_string()
+    }
+}
+
+impl CulebraMostrar for f64 {
+    fn mostrar(&self) -> String {
+        culebra_decimal_a_texto(*self)
+    }
+}
+
+impl CulebraMostrar for bool {
+    fn mostrar(&self) -> String {
+        culebra_booleano_a_texto(*self).to_string()
+    }
+}
+
+impl CulebraMostrar for Rc<str> {
+    fn mostrar(&self) -> String {
+        self.to_string()
+    }
+    fn repr(&self) -> String {
+        culebra_repr_texto(self)
+    }
+}
+
+impl<T: CulebraMostrar> CulebraMostrar for CulebraLista<T> {
+    fn mostrar(&self) -> String {
+        let partes: Vec<String> = self.borrow().iter().map(CulebraMostrar::repr).collect();
+        format!("[{}]", partes.join(", "))
+    }
+}
+
+/// Un texto entre comillas como lo muestra `repr` en Python: comillas simples, salvo que
+/// el texto tenga simples y no dobles.
+fn culebra_repr_texto(texto: &str) -> String {
+    let comilla = if texto.contains('\'') && !texto.contains('"') { '"' } else { '\'' };
+    let mut resultado = String::with_capacity(texto.len() + 2);
+    resultado.push(comilla);
+    for c in texto.chars() {
+        match c {
+            '\\' => resultado.push_str("\\\\"),
+            '\n' => resultado.push_str("\\n"),
+            '\r' => resultado.push_str("\\r"),
+            '\t' => resultado.push_str("\\t"),
+            c if c == comilla => {
+                resultado.push('\\');
+                resultado.push(c);
+            }
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+                resultado.push_str(&format!("\\x{:02x}", c as u32));
+            }
+            c => resultado.push(c),
+        }
+    }
+    resultado.push(comilla);
+    resultado
+}
+
+type CulebraLista<T> = Rc<RefCell<Vec<T>>>;
+
+fn culebra_lista<T>(elementos: Vec<T>) -> CulebraLista<T> {
+    Rc::new(RefCell::new(elementos))
+}
+
+/// Convierte un índice de Culebra en uno de Rust. Como en Python, un índice negativo
+/// cuenta desde el final: -1 es el último.
+fn culebra_posicion(indice: i64, largo: usize, de_que: &str, unidad: &str) -> usize {
+    let real = if indice < 0 { indice.checked_add(largo as i64) } else { Some(indice) };
+    match real {
+        Some(real) if real >= 0 && (real as usize) < largo => real as usize,
+        _ => culebra_falla(&format!(
+            "el índice {indice} está fuera {de_que}, que tiene {largo} {unidad}{}",
+            if largo == 1 { "" } else { "s" }
+        )),
+    }
+}
+
+fn culebra_largo<T>(lista: &CulebraLista<T>) -> i64 {
+    lista.borrow().len() as i64
+}
+
+fn culebra_indice<T: Clone>(lista: &CulebraLista<T>, indice: i64) -> T {
+    let elementos = lista.borrow();
+    elementos[culebra_posicion(indice, elementos.len(), "de la lista", "elemento")].clone()
+}
+
+fn culebra_poner<T>(lista: &CulebraLista<T>, indice: i64, valor: T) {
+    let mut elementos = lista.borrow_mut();
+    let posicion = culebra_posicion(indice, elementos.len(), "de la lista", "elemento");
+    elementos[posicion] = valor;
+}
+
+fn culebra_agregar<T>(lista: &CulebraLista<T>, valor: T) {
+    lista.borrow_mut().push(valor);
+}
+
+fn culebra_sacar<T>(lista: &CulebraLista<T>) -> T {
+    lista
+        .borrow_mut()
+        .pop()
+        .unwrap_or_else(|| culebra_falla("no se puede sacar un elemento de una lista vacía"))
+}
+
+fn culebra_sacar_en<T>(lista: &CulebraLista<T>, indice: i64) -> T {
+    let mut elementos = lista.borrow_mut();
+    if elementos.is_empty() {
+        culebra_falla("no se puede sacar un elemento de una lista vacía");
+    }
+    let posicion = culebra_posicion(indice, elementos.len(), "de la lista", "elemento");
+    elementos.remove(posicion)
+}
+
+/// Como `insert` en Python: un índice fuera de la lista inserta al principio o al final.
+fn culebra_insertar<T>(lista: &CulebraLista<T>, indice: i64, valor: T) {
+    let mut elementos = lista.borrow_mut();
+    let largo = elementos.len() as i64;
+    let posicion = if indice < 0 { (indice + largo).max(0) } else { indice.min(largo) };
+    elementos.insert(posicion as usize, valor);
+}
+
+fn culebra_ordenar<T: PartialOrd>(lista: &CulebraLista<T>) {
+    lista
+        .borrow_mut()
+        .sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+}
+
+fn culebra_invertir<T>(lista: &CulebraLista<T>) {
+    lista.borrow_mut().reverse();
+}
+
+fn culebra_limpiar<T>(lista: &CulebraLista<T>) {
+    lista.borrow_mut().clear();
+}
+
+fn culebra_copiar<T: Clone>(lista: &CulebraLista<T>) -> CulebraLista<T> {
+    culebra_lista(lista.borrow().clone())
+}
+
+fn culebra_esta_en<T: PartialEq>(valor: &T, lista: &CulebraLista<T>) -> bool {
+    lista.borrow().contains(valor)
+}
+
+fn culebra_posicion_de<T: PartialEq + CulebraMostrar>(lista: &CulebraLista<T>, valor: &T) -> i64 {
+    match lista.borrow().iter().position(|x| x == valor) {
+        Some(posicion) => posicion as i64,
+        None => culebra_falla(&format!("{} no está en la lista", valor.repr())),
+    }
+}
+
+fn culebra_contar<T: PartialEq>(lista: &CulebraLista<T>, valor: &T) -> i64 {
+    lista.borrow().iter().filter(|x| *x == valor).count() as i64
+}
+
+/// Lee algo de una estructura y suelta el préstamo antes de regresar.
+fn culebra_leer<T, R>(objeto: &Rc<RefCell<T>>, leer: impl FnOnce(&T) -> R) -> R {
+    leer(&objeto.borrow())
+}
+
+fn culebra_letra(texto: &str, indice: i64) -> Rc<str> {
+    let largo = texto.chars().count();
+    let posicion = culebra_posicion(indice, largo, "del texto", "letra");
+    texto.chars().nth(posicion).map(|c| Rc::from(c.to_string())).unwrap_or_else(|| Rc::from(""))
+}
+
+fn culebra_letras(texto: &str) -> Vec<Rc<str>> {
+    texto.chars().map(|c| Rc::from(c.to_string())).collect()
+}
+
+fn culebra_texto_en(parte: &str, texto: &str) -> bool {
+    texto.contains(parte)
+}
+
+fn culebra_minusculas(texto: &str) -> Rc<str> {
+    Rc::from(texto.to_lowercase())
+}
+
+fn culebra_mayusculas(texto: &str) -> Rc<str> {
+    Rc::from(texto.to_uppercase())
+}
+
+fn culebra_recortar(texto: &str) -> Rc<str> {
+    Rc::from(texto.trim())
+}
+
+fn culebra_separar(texto: &str) -> CulebraLista<Rc<str>> {
+    culebra_lista(texto.split_whitespace().map(Rc::from).collect())
+}
+
+fn culebra_separar_con(texto: &str, separador: &str) -> CulebraLista<Rc<str>> {
+    if separador.is_empty() {
+        culebra_falla("el separador no puede ser un texto vacío");
+    }
+    culebra_lista(texto.split(separador).map(Rc::from).collect())
+}
+
+fn culebra_reemplazar(texto: &str, viejo: &str, nuevo: &str) -> Rc<str> {
+    Rc::from(texto.replace(viejo, nuevo))
+}
+
+fn culebra_empieza_con(texto: &str, inicio: &str) -> bool {
+    texto.starts_with(inicio)
+}
+
+fn culebra_termina_con(texto: &str, fin: &str) -> bool {
+    texto.ends_with(fin)
+}
+
+/// La posición (en letras) donde aparece `parte`, o -1 si no aparece, como `find` en Python.
+fn culebra_buscar(texto: &str, parte: &str) -> i64 {
+    match texto.find(parte) {
+        Some(bytes) => texto[..bytes].chars().count() as i64,
+        None => -1,
+    }
+}
+
+fn culebra_contar_texto(texto: &str, parte: &str) -> i64 {
+    texto.matches(parte).count() as i64
+}
+
+fn culebra_juntar(separador: &str, partes: &CulebraLista<Rc<str>>) -> Rc<str> {
+    let partes = partes.borrow();
+    let partes: Vec<&str> = partes.iter().map(|parte| &**parte).collect();
+    Rc::from(partes.join(separador))
+}
 "#;
 
 const PRINCIPAL: &str = r#"fn main() {
@@ -162,10 +404,14 @@ pub fn generar(programa: &Programa, archivo: &str) -> String {
         env!("CARGO_PKG_VERSION")
     );
     generador.rust.push_str(
-        "#![allow(non_snake_case, dead_code, unused_mut, unused_variables, unused_parens, \
-         unused_assignments, unreachable_code, while_true, uncommon_codepoints)]\n\n",
+        "#![allow(non_snake_case, non_camel_case_types, dead_code, unused_mut, unused_variables, \
+         unused_parens, unused_assignments, unreachable_code, while_true, uncommon_codepoints)]\n\n",
     );
     generador.rust.push_str(APOYO);
+    for estructura in &programa.estructuras {
+        generador.rust.push('\n');
+        generador.estructura(estructura);
+    }
     for funcion in &programa.funciones {
         generador.rust.push('\n');
         generador.funcion(funcion);
@@ -178,18 +424,55 @@ pub fn generar(programa: &Programa, archivo: &str) -> String {
 struct Generador {
     rust: String,
     archivo: String,
-    /// Para dar nombres únicos a las variables auxiliares de los `para` con paso.
+    /// Para dar nombres únicos a las variables auxiliares de los ciclos.
     contador: usize,
 }
 
 impl Generador {
+    fn estructura(&mut self, estructura: &Estructura) {
+        let nombre = nombre_estructura(&estructura.nombre);
+        self.rust.push_str("#[derive(PartialEq)]\n");
+        let _ = writeln!(self.rust, "struct {nombre} {{");
+        for (campo, tipo) in &estructura.campos {
+            let _ = writeln!(self.rust, "    {}: {},", variable(campo), tipo_rust(tipo));
+        }
+        self.rust.push_str("}\n\n");
+        let _ = writeln!(
+            self.rust,
+            "impl CulebraMostrar for Rc<RefCell<{nombre}>> {{"
+        );
+        self.rust.push_str("    fn mostrar(&self) -> String {\n");
+        self.rust.push_str("        let o = self.borrow();\n");
+        let formato: Vec<String> = estructura
+            .campos
+            .iter()
+            .map(|(campo, _)| format!("{campo}={{}}"))
+            .collect();
+        let valores: Vec<String> = estructura
+            .campos
+            .iter()
+            .map(|(campo, _)| format!("o.{}.repr()", variable(campo)))
+            .collect();
+        let _ = writeln!(
+            self.rust,
+            "        format!(\"{}({})\"{})",
+            estructura.nombre,
+            formato.join(", "),
+            valores
+                .iter()
+                .map(|valor| format!(", {valor}"))
+                .collect::<String>()
+        );
+        self.rust.push_str("    }\n}\n");
+    }
+
     fn funcion(&mut self, funcion: &Funcion) {
         let parametros: Vec<String> = funcion
             .parametros
             .iter()
-            .map(|(nombre, tipo)| format!("mut {}: {}", variable(nombre), tipo_rust(*tipo)))
+            .map(|(nombre, tipo)| format!("mut {}: {}", variable(nombre), tipo_rust(tipo)))
             .collect();
-        let retorno = match funcion.retorno {
+        let retorno = match &funcion.retorno {
             Tipo::Nada => String::new(),
             tipo => format!(" -> {}", tipo_rust(tipo)),
         };
@@ -229,13 +512,57 @@ impl Generador {
                 let texto = format!(
                     "let mut {}: {} = {};",
                     variable(nombre),
-                    tipo_rust(*tipo),
+                    tipo_rust(tipo),
                     expresion_rust(valor)
                 );
                 self.linea(nivel, &texto);
             }
             FormaSentencia::Asignar { nombre, valor } => {
                 let texto = format!("{} = {};", variable(nombre), expresion_rust(valor));
+                self.linea(nivel, &texto);
+            }
+            FormaSentencia::AsignarIndice {
+                objeto,
+                indice,
+                valor,
+            } => {
+                // Python evalúa `a[i] = v` empezando por `v`, y `a[i] += v` empezando por `a[i]`.
+                let texto = if usa_actual(valor) {
+                    format!(
+                        "{{ let culebra_objeto = {}; let culebra_i = {}; let culebra_actual = culebra_indice(&culebra_objeto, culebra_i); let culebra_valor = {}; culebra_poner(&culebra_objeto, culebra_i, culebra_valor); }}",
+                        expresion_rust(objeto),
+                        expresion_rust(indice),
+                        expresion_rust(valor)
+                    )
+                } else {
+                    format!(
+                        "{{ let culebra_valor = {}; culebra_poner(&{}, {}, culebra_valor); }}",
+                        expresion_rust(valor),
+                        expresion_rust(objeto),
+                        expresion_rust(indice)
+                    )
+                };
+                self.linea(nivel, &texto);
+            }
+            FormaSentencia::AsignarCampo {
+                objeto,
+                campo,
+                valor,
+            } => {
+                let campo = variable(campo);
+                let texto = if usa_actual(valor) {
+                    format!(
+                        "{{ let culebra_objeto = {}; let culebra_actual = culebra_leer(&culebra_objeto, |o| o.{campo}.clone()); let culebra_valor = {}; culebra_objeto.borrow_mut().{campo} = culebra_valor; }}",
+                        expresion_rust(objeto),
+                        expresion_rust(valor)
+                    )
+                } else {
+                    format!(
+                        "{{ let culebra_valor = {}; {}.borrow_mut().{campo} = culebra_valor; }}",
+                        expresion_rust(valor),
+                        expresion_rust(objeto)
+                    )
+                };
                 self.linea(nivel, &texto);
             }
             FormaSentencia::Si { ramas, sino } => {
@@ -266,6 +593,11 @@ impl Generador {
             } => {
                 self.para(&variable(nombre), inicio, fin, paso.as_ref(), cuerpo, nivel);
             }
+            FormaSentencia::ParaEn {
+                variable: nombre,
+                coleccion,
+                cuerpo,
+            } => self.para_en(&variable(nombre), coleccion, cuerpo, nivel),
             FormaSentencia::Regresa(Some(valor)) => {
                 let texto = format!("return {};", expresion_rust(valor));
                 self.linea(nivel, &texto);
@@ -345,15 +677,58 @@ impl Generador {
         self.linea(dentro, "}");
         self.linea(nivel, "}");
     }
+
+    /// Recorre una lista por índice, revisando el largo en cada vuelta como Python, para que
+    /// el cuerpo pueda cambiar la lista sin que haya un préstamo abierto.
+    fn para_en(&mut self, nombre: &str, coleccion: &Expresion, cuerpo: &[Sentencia], nivel: usize) {
+        if coleccion.tipo == Tipo::Texto {
+            let texto = format!(
+                "for mut {nombre} in culebra_letras(&{}) {{",
+                expresion_rust(coleccion)
+            );
+            self.linea(nivel, &texto);
+            self.bloque(cuerpo, nivel + 1);
+            self.linea(nivel, "}");
+            return;
+        }
+        let n = self.contador;
+        self.contador += 1;
+        let (lista_v, indice_v) = (format!("culebra_lista_{n}"), format!("culebra_i_{n}"));
+        let dentro = nivel + 1;
+        self.linea(nivel, "{");
+        self.linea(
+            dentro,
+            &format!("let {lista_v} = {};", expresion_rust(coleccion)),
+        );
+        self.linea(dentro, &format!("let mut {indice_v}: i64 = 0;"));
+        self.linea(
+            dentro,
+            &format!("while {indice_v} < culebra_largo(&{lista_v}) {{"),
+        );
+        self.linea(
+            dentro + 1,
+            &format!("let mut {nombre} = culebra_indice(&{lista_v}, {indice_v});"),
+        );
+        self.linea(dentro + 1, &format!("{indice_v} += 1;"));
+        self.bloque(cuerpo, dentro + 1);
+        self.linea(dentro, "}");
+        self.linea(nivel, "}");
+    }
 }
 
-fn tipo_rust(tipo: Tipo) -> &'static str {
+fn nombre_estructura(nombre: &str) -> String {
+    format!("Est_{nombre}")
+}
+
+fn tipo_rust(tipo: &Tipo) -> String {
     match tipo {
-        Tipo::Entero => "i64",
-        Tipo::Decimal => "f64",
-        Tipo::Texto => "Rc<str>",
-        Tipo::Booleano => "bool",
-        Tipo::Nada => "()",
+        Tipo::Entero => "i64".to_string(),
+        Tipo::Decimal => "f64".to_string(),
+        Tipo::Texto => "Rc<str>".to_string(),
+        Tipo::Booleano => "bool".to_string(),
+        Tipo::Nada => "()".to_string(),
+        Tipo::Lista(elemento) => format!("CulebraLista<{}>", tipo_rust(elemento)),
+        Tipo::Estructura(nombre) => format!("Rc<RefCell<{}>>", nombre_estructura(nombre)),
     }
 }
 
@@ -373,11 +748,27 @@ fn variable(nombre: &str) -> String {
         || nombre.starts_with("cul_")
         || nombre.starts_with("culebra_")
         || nombre.starts_with("v_")
+        || nombre.starts_with("Est_")
         || nombre == "Rc"
+        || nombre == "RefCell"
+        || nombre == "CulebraLista"
+        || nombre == "CulebraMostrar"
     {
         format!("v_{nombre}")
     } else {
         nombre.to_string()
+    }
+}
+
+/// Si una expresión usa el valor anterior de una asignación compuesta.
+fn usa_actual(expresion: &Expresion) -> bool {
+    match &expresion.forma {
+        FormaExpresion::Actual => true,
+        FormaExpresion::Binaria {
+            izquierda, derecha, ..
+        } => usa_actual(izquierda) || usa_actual(derecha),
+        FormaExpresion::ADecimal(valor) => usa_actual(valor),
+        _ => false,
     }
 }
 
@@ -389,14 +780,84 @@ fn expresion_rust(expresion: &Expresion) -> String {
         FormaExpresion::Decimal(valor) => format!("{valor:?}_f64"),
         FormaExpresion::Booleano(valor) => valor.to_string(),
         FormaExpresion::Texto(partes) => texto_rust(partes),
-        FormaExpresion::Variable(nombre) if expresion.tipo == Tipo::Texto => {
+        FormaExpresion::Variable(nombre) if !expresion.tipo.es_copia() => {
             format!("{}.clone()", variable(nombre))
         }
         FormaExpresion::Variable(nombre) => variable(nombre),
-        FormaExpresion::Llamada { nombre, argumentos } => {
+        FormaExpresion::Actual if !expresion.tipo.es_copia() => {
+            "culebra_actual.clone()".to_string()
+        }
+        FormaExpresion::Actual => "culebra_actual".to_string(),
+        FormaExpresion::Llamada {
+            nombre,
+            argumentos,
+            orden: None,
+        } => {
             let argumentos: Vec<String> = argumentos.iter().map(expresion_rust).collect();
             format!("cul_{nombre}({})", argumentos.join(", "))
         }
+        // Con argumentos con nombre en otro orden, se evalúan en el orden escrito, como Python.
+        FormaExpresion::Llamada {
+            nombre,
+            argumentos,
+            orden: Some(orden),
+        } => {
+            let mut texto = String::from("{ ");
+            for parametro in orden {
+                let _ = write!(
+                    texto,
+                    "let culebra_p{parametro} = {}; ",
+                    expresion_rust(&argumentos[*parametro])
+                );
+            }
+            let nombres: Vec<String> = (0..argumentos.len())
+                .map(|parametro| format!("culebra_p{parametro}"))
+                .collect();
+            let _ = write!(texto, "cul_{nombre}({}) }}", nombres.join(", "));
+            texto
+        }
+        FormaExpresion::Lista(elementos) => {
+            let Tipo::Lista(elemento) = &expresion.tipo else {
+                unreachable!("una lista siempre tiene tipo Lista");
+            };
+            let elementos: Vec<String> = elementos.iter().map(expresion_rust).collect();
+            format!(
+                "culebra_lista::<{}>(vec![{}])",
+                tipo_rust(elemento),
+                elementos.join(", ")
+            )
+        }
+        FormaExpresion::Construir { estructura, campos } => {
+            let campos: Vec<String> = campos
+                .iter()
+                .map(|(campo, valor)| format!("{}: {}", variable(campo), expresion_rust(valor)))
+                .collect();
+            format!(
+                "Rc::new(RefCell::new({} {{ {} }}))",
+                nombre_estructura(estructura),
+                campos.join(", ")
+            )
+        }
+        FormaExpresion::Campo { objeto, campo } => format!(
+            "culebra_leer(&{}, |o| o.{}.clone())",
+            expresion_rust(objeto),
+            variable(campo)
+        ),
+        FormaExpresion::Indice { objeto, indice } if objeto.tipo == Tipo::Texto => format!(
+            "culebra_letra(&{}, {})",
+            expresion_rust(objeto),
+            expresion_rust(indice)
+        ),
+        FormaExpresion::Indice { objeto, indice } => format!(
+            "culebra_indice(&{}, {})",
+            expresion_rust(objeto),
+            expresion_rust(indice)
+        ),
+        FormaExpresion::Metodo {
+            objeto,
+            metodo,
+            argumentos,
+        } => metodo_rust(objeto, metodo, argumentos),
         FormaExpresion::Imprimir(argumentos) => {
             if argumentos.is_empty() {
                 return "println!()".to_string();
@@ -412,12 +873,13 @@ fn expresion_rust(expresion: &Expresion) -> String {
         },
         FormaExpresion::AEntero(valor) => format!("culebra_a_entero({})", expresion_rust(valor)),
         FormaExpresion::ADecimal(valor) => format!("(({}) as f64)", expresion_rust(valor)),
-        FormaExpresion::Longitud(valor) => {
+        FormaExpresion::Longitud(valor) if valor.tipo == Tipo::Texto => {
             format!("(({}).chars().count() as i64)", expresion_rust(valor))
         }
+        FormaExpresion::Longitud(valor) => format!("culebra_largo(&{})", expresion_rust(valor)),
         FormaExpresion::Unaria { operador, operando } => {
             let operando_rust = expresion_rust(operando);
-            match (operador, operando.tipo) {
+            match (operador, &operando.tipo) {
                 (OperadorUnario::Negativo, Tipo::Entero) => {
                     format!("culebra_negar({operando_rust})")
                 }
@@ -433,12 +895,62 @@ fn expresion_rust(expresion: &Expresion) -> String {
     }
 }
 
+fn metodo_rust(objeto: &Expresion, metodo: &str, argumentos: &[Expresion]) -> String {
+    let objeto_rust = expresion_rust(objeto);
+    let argumentos: Vec<String> = argumentos.iter().map(expresion_rust).collect();
+    let funcion = match (&objeto.tipo, metodo, argumentos.len()) {
+        (Tipo::Lista(_), "sacar", 1) => "culebra_sacar_en",
+        (Tipo::Lista(_), "sacar", _) => "culebra_sacar",
+        (Tipo::Lista(_), "posicion", _) => {
+            return format!("culebra_posicion_de(&{objeto_rust}, &{})", argumentos[0]);
+        }
+        (Tipo::Lista(_), "contar", _) => {
+            return format!("culebra_contar(&{objeto_rust}, &{})", argumentos[0]);
+        }
+        (Tipo::Lista(_), otro, _) => {
+            return format!(
+                "culebra_{otro}(&{objeto_rust}{})",
+                argumentos
+                    .iter()
+                    .map(|a| format!(", {a}"))
+                    .collect::<String>()
+            );
+        }
+        (_, "separar", 1) => "culebra_separar_con",
+        (_, "contar", _) => "culebra_contar_texto",
+        (_, "unir", _) => "culebra_juntar",
+        (_, otro, _) => {
+            return format!(
+                "culebra_{otro}(&{objeto_rust}{})",
+                argumentos
+                    .iter()
+                    .map(|a| format!(", &{a}"))
+                    .collect::<String>()
+            );
+        }
+    };
+    let referencias: String = argumentos.iter().map(|a| format!(", &{a}")).collect();
+    let valores: String = argumentos.iter().map(|a| format!(", {a}")).collect();
+    match funcion {
+        "culebra_sacar_en" => format!("{funcion}(&{objeto_rust}{valores})"),
+        _ => format!("{funcion}(&{objeto_rust}{referencias})"),
+    }
+}
+
 fn binaria_rust(operador: OperadorBinario, izquierda: &Expresion, derecha: &Expresion) -> String {
     use OperadorBinario as O;
     let a = expresion_rust(izquierda);
     let b = expresion_rust(derecha);
-    // Después de la revisión de tipos, los dos lados tienen el mismo tipo.
-    match (operador, izquierda.tipo) {
+    // Después de la revisión de tipos, los dos lados tienen el mismo tipo, salvo en `en`.
+    match (operador, &izquierda.tipo) {
+        (O::En, _) | (O::NoEn, _) => {
+            let negar = if operador == O::NoEn { "!" } else { "" };
+            if derecha.tipo == Tipo::Texto {
+                format!("{negar}culebra_texto_en(&{a}, &{b})")
+            } else {
+                format!("{negar}culebra_esta_en(&{a}, &{b})")
+            }
+        }
         (O::Suma, Tipo::Texto) => format!("culebra_unir(&{a}, &{b})"),
         (O::Suma, Tipo::Entero) => format!("culebra_sumar({a}, {b})"),
         (O::Resta, Tipo::Entero) => format!("culebra_restar({a}, {b})"),
@@ -461,9 +973,10 @@ fn binaria_rust(operador: OperadorBinario, izquierda: &Expresion, derecha: &Expr
 fn mostrable(expresion: &Expresion) -> String {
     let rust = expresion_rust(expresion);
     match expresion.tipo {
+        Tipo::Entero | Tipo::Texto => rust,
         Tipo::Decimal => format!("culebra_decimal_a_texto({rust})"),
         Tipo::Booleano => format!("culebra_booleano_a_texto({rust})"),
-        _ => rust,
+        _ => format!("CulebraMostrar::mostrar(&{rust})"),
     }
 }
 

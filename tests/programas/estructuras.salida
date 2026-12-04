@@ -1,0 +1,10 @@
+Punto(x=1.0, z=2.5) 1.0 2.5
+Punto(x=1.5, z=2.5)
+Punto(x=3.0, z=0.0) 8.5
+verdadero falso verdadero
+Punto(x=1.5, z=-1.0)
+Alumno(nombre='Ana', calificaciones=[9, 8, 10], tutor=[])
+Beto [8, 9] 8.5 Ana
+Ana: 9.0
+Beto: 8.5
+Roberto
