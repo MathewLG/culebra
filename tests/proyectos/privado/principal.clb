@@ -1,0 +1,4 @@
+importar modulo
+
+función principal():
+    imprimir(_secreto())

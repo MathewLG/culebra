@@ -1,0 +1,4 @@
+importar a
+
+función de_b() -> Entero:
+    regresa 2

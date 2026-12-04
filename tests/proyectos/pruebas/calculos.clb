@@ -1,0 +1,7 @@
+función promedio(valores: Lista[Decimal]) -> Decimal:
+    si longitud(valores) == 0:
+        regresa 0.0
+    regresa suma(valores) / longitud(valores)
+
+función prueba_suma():
+    afirmar(suma([1, 2]) == 3)

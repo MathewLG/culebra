@@ -840,6 +840,20 @@ fn culebra_cuerpo_decimal(x: f64, tipo: Option<char>, precision: Option<usize>) 
 // ---- Biblioteca estándar: integradas, es::mate, es::tiempo, es::azar ----
 
 #[track_caller]
+fn culebra_afirmar(condicion: bool) {
+    if !condicion {
+        culebra_falla("la afirmación falló");
+    }
+}
+
+#[track_caller]
+fn culebra_afirmar_con(condicion: bool, mensaje: &str) {
+    if !condicion {
+        culebra_falla(&format!("la afirmación falló: {mensaje}"));
+    }
+}
+
+#[track_caller]
 fn culebra_maximo<T: PartialOrd + Clone>(lista: &CulebraLista<T>) -> T {
     let elementos = lista.borrow();
     let mut mejor = culebra_o(elementos.first(), "max de una lista vacía");
@@ -1444,34 +1458,93 @@ fn culebra_juntar(separador: &str, partes: &CulebraLista<Rc<str>>) -> Rc<str> {
 }
 "#;
 
-const PRINCIPAL: &str = r#"/// La línea de Culebra que corresponde a una línea de este archivo, con la tabla de los
-/// comentarios `// archivo.clb:N` que preceden a cada sentencia.
-fn culebra_linea_de(linea_rust: u32) -> u32 {
-    match CULEBRA_LINEAS.binary_search_by_key(&linea_rust, |(rust, _)| *rust) {
-        Ok(i) => CULEBRA_LINEAS[i].1,
+/// Lo que comparten el `main` de un programa y el de sus pruebas: de dónde vino un error.
+const UBICACION: &str = r#"/// La ubicación en Culebra (1 + su posición en `CULEBRA_LINEAS`; 0 si no hay) de una línea
+/// de este archivo, con la tabla de los comentarios `// archivo.clb:N` de cada sentencia.
+fn culebra_ubicacion_de(linea_rust: u32) -> u32 {
+    match CULEBRA_LINEAS.binary_search_by_key(&linea_rust, |(rust, _, _)| *rust) {
+        Ok(i) => i as u32 + 1,
         Err(0) => 0,
-        Err(i) => CULEBRA_LINEAS[i - 1].1,
+        Err(i) => i as u32,
     }
+}
+
+fn culebra_ubicacion_texto(ubicacion: u32) -> Option<String> {
+    let (_, archivo, linea) = CULEBRA_LINEAS.get((ubicacion as usize).checked_sub(1)?)?;
+    Some(format!("{}:{linea}", CULEBRA_ARCHIVOS[*archivo as usize]))
+}
+
+/// El mensaje de un pánico y su ubicación en Culebra, que el hilo de una vuelta repartida
+/// puede haber pedido.
+fn culebra_error_de(informacion: &std::panic::PanicHookInfo) -> (String, u32) {
+    let aqui = informacion.location().map(|l| culebra_ubicacion_de(l.line())).unwrap_or(0);
+    let pedida = CULEBRA_LINEA.with(|c| c.replace(0));
+    let ubicacion = if pedida > 0 { pedida } else { aqui };
+    let mensaje = informacion
+        .payload()
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| informacion.payload().downcast_ref::<&str>().copied())
+        .unwrap_or("error desconocido")
+        .to_string();
+    (mensaje, ubicacion)
+}
+"#;
+
+/// El `main` de `culebra probar`: corre cada función `prueba_*` y cuenta las que fallan.
+const PRUEBAS: &str = r#"thread_local! {
+    static CULEBRA_FALLA: RefCell<Option<(String, u32)>> = const { RefCell::new(None) };
 }
 
 fn main() {
     std::panic::set_hook(Box::new(|informacion| {
-        let aqui = informacion.location().map(|l| culebra_linea_de(l.line())).unwrap_or(0);
-        let pedida = CULEBRA_LINEA.with(|c| c.replace(0));
-        let linea = if pedida > 0 { pedida } else { aqui };
+        let (mensaje, ubicacion) = culebra_error_de(informacion);
         if CULEBRA_EN_HILO.with(|c| c.get()) {
-            CULEBRA_LINEA.with(|c| c.set(linea));
+            CULEBRA_LINEA.with(|c| c.set(ubicacion));
             return;
         }
-        let mensaje = informacion
-            .payload()
-            .downcast_ref::<String>()
-            .map(String::as_str)
-            .or_else(|| informacion.payload().downcast_ref::<&str>().copied())
-            .unwrap_or("error desconocido");
+        CULEBRA_FALLA.with(|f| *f.borrow_mut() = Some((mensaje, ubicacion)));
+    }));
+    let mut fallaron = 0;
+    for (nombre, prueba) in CULEBRA_PRUEBAS {
+        match std::panic::catch_unwind(prueba) {
+            Ok(()) => println!("bien    {nombre}"),
+            Err(_) => {
+                fallaron += 1;
+                let (mensaje, ubicacion) = CULEBRA_FALLA
+                    .with(|f| f.borrow_mut().take())
+                    .unwrap_or_else(|| ("error desconocido".to_string(), 0));
+                match culebra_ubicacion_texto(ubicacion) {
+                    Some(donde) => println!("FALLÓ   {nombre}: {mensaje}\n         --> {donde}"),
+                    None => println!("FALLÓ   {nombre}: {mensaje}"),
+                }
+            }
+        }
+    }
+    let total = CULEBRA_PRUEBAS.len();
+    println!();
+    if fallaron == 0 && total == 1 {
+        println!("1 prueba, bien");
+    } else if fallaron == 0 {
+        println!("{total} pruebas, todas bien");
+    } else {
+        let fallas = if fallaron == 1 { "falló" } else { "fallaron" };
+        println!("{total} pruebas: {} bien, {fallaron} {fallas}", total - fallaron);
+        std::process::exit(1);
+    }
+}
+"#;
+
+const PRINCIPAL: &str = r#"fn main() {
+    std::panic::set_hook(Box::new(|informacion| {
+        let (mensaje, ubicacion) = culebra_error_de(informacion);
+        if CULEBRA_EN_HILO.with(|c| c.get()) {
+            CULEBRA_LINEA.with(|c| c.set(ubicacion));
+            return;
+        }
         eprintln!("error al ejecutar el programa: {mensaje}");
-        if linea > 0 {
-            eprintln!(" --> {CULEBRA_ARCHIVO}:{linea}");
+        if let Some(donde) = culebra_ubicacion_texto(ubicacion) {
+            eprintln!(" --> {donde}");
         }
     }));
     cul_principal();
@@ -1636,27 +1709,59 @@ fn culebra_llamar<T>(funcion: impl FnOnce() -> T) -> PyResult<T> {
 
 pub fn generar(programa: &Programa, archivo: &str) -> String {
     let mut rust = generar_sin_principal(programa, archivo);
-    // La tabla va al final para no mover ninguna línea de las que describe.
-    let marca = format!("// {archivo}:");
-    let lineas: Vec<String> = rust
-        .lines()
-        .enumerate()
-        .filter_map(|(i, linea)| {
-            let numero = linea
-                .trim_start()
-                .strip_prefix(&marca)?
-                .parse::<u32>()
-                .ok()?;
-            Some(format!("({}, {numero})", i + 1))
-        })
-        .collect();
-    let _ = write!(
-        rust,
-        "\nconst CULEBRA_ARCHIVO: &str = {archivo:?};\nstatic CULEBRA_LINEAS: &[(u32, u32)] = &[{}];\n\n",
-        lineas.join(", ")
-    );
+    agregar_ubicaciones(&mut rust);
     rust.push_str(PRINCIPAL);
     rust
+}
+
+/// El programa de `culebra probar`: corre las funciones `pruebas` en orden.
+pub fn generar_pruebas(programa: &Programa, archivo: &str, pruebas: &[String]) -> String {
+    let mut rust = generar_sin_principal(programa, archivo);
+    agregar_ubicaciones(&mut rust);
+    let lista: Vec<String> = pruebas
+        .iter()
+        .map(|nombre| format!("({nombre:?}, cul_{nombre} as fn())"))
+        .collect();
+    let _ = writeln!(
+        rust,
+        "static CULEBRA_PRUEBAS: &[(&str, fn())] = &[{}];\n",
+        lista.join(", ")
+    );
+    rust.push_str(PRUEBAS);
+    rust
+}
+
+/// Agrega al final la tabla de ubicaciones: de cada comentario `// archivo.clb:N` que el
+/// generador escribe antes de una sentencia, su línea en Rust, el archivo y la línea en
+/// Culebra. Va al final para no mover ninguna de las líneas que describe.
+fn agregar_ubicaciones(rust: &mut String) {
+    let mut archivos: Vec<String> = Vec::new();
+    let mut lineas = Vec::new();
+    for (i, linea) in rust.lines().enumerate() {
+        let Some(comentario) = linea.trim_start().strip_prefix("// ") else {
+            continue;
+        };
+        let Some((archivo, numero)) = comentario.rsplit_once(':') else {
+            continue;
+        };
+        let (Ok(numero), true) = (numero.parse::<u32>(), archivo.ends_with(".clb")) else {
+            continue;
+        };
+        let indice = match archivos.iter().position(|a| a == archivo) {
+            Some(indice) => indice,
+            None => {
+                archivos.push(archivo.to_string());
+                archivos.len() - 1
+            }
+        };
+        lineas.push(format!("({}, {indice}, {numero})", i + 1));
+    }
+    let _ = write!(
+        rust,
+        "\nstatic CULEBRA_ARCHIVOS: &[&str] = &{archivos:?};\nstatic CULEBRA_LINEAS: &[(u32, u16, u32)] = &[{}];\n\n",
+        lineas.join(", ")
+    );
+    rust.push_str(UBICACION);
 }
 
 /// Si una función se puede llamar desde Python: sus tipos tienen equivalente directo.
@@ -1763,6 +1868,7 @@ fn generar_sin_principal(programa: &Programa, archivo: &str) -> String {
         enumeraciones: programa.enumeraciones.clone(),
         puras: crate::paralelo::funciones_puras(programa),
         en_paralelo: false,
+        archivos: programa.archivos.clone(),
     };
     let _ = writeln!(
         generador.rust,
@@ -1803,6 +1909,19 @@ struct Generador {
     puras: std::collections::HashSet<String>,
     /// Si se está escribiendo el cuerpo de un ciclo repartido: lo de adentro va en secuencia.
     en_paralelo: bool,
+    /// Los archivos del programa (ver `error::LINEAS_POR_ARCHIVO`).
+    archivos: Vec<String>,
+}
+
+/// El archivo y la línea de una línea del programa, que en un programa de varios archivos
+/// lleva el número de archivo (ver `error::LINEAS_POR_ARCHIVO`).
+pub fn ubicar<'a>(linea: usize, archivos: &'a [String], principal: &'a str) -> (&'a str, usize) {
+    let indice = linea / crate::error::LINEAS_POR_ARCHIVO;
+    let local = linea % crate::error::LINEAS_POR_ARCHIVO;
+    match archivos.get(indice) {
+        Some(archivo) if indice > 0 => (archivo, local),
+        _ => (principal, local),
+    }
 }
 
 thread_local! {
@@ -1963,7 +2082,8 @@ impl Generador {
     }
 
     fn sentencia(&mut self, sentencia: &Sentencia, nivel: usize) {
-        let comentario = format!("// {}:{}", self.archivo, sentencia.linea);
+        let (archivo, linea) = ubicar(sentencia.linea, &self.archivos, &self.archivo);
+        let comentario = format!("// {archivo}:{linea}");
         self.linea(nivel, &comentario);
         match &sentencia.forma {
             FormaSentencia::Expresion(expresion) => {

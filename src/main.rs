@@ -13,15 +13,49 @@ Uso:
   culebra traducir --a python <archivo.clb>    traduce el programa a Python
   culebra estadisticas <archivo.clb>           cuántos valores se mueven y cuántos se cuentan
   culebra explicar <archivo.clb>               qué ciclos se reparten entre núcleos y por qué
+  culebra probar <archivo.clb>                 corre las funciones prueba_* del archivo
   culebra formatear <archivo.clb>...           escribe los archivos en la forma canónica
   culebra formatear --revisar <archivo.clb>... solo dice cuáles no están formateados
+  culebra nuevo <nombre>                       crea un proyecto con culebra.toml
   culebra doctor                               revisa que estén Rust, cargo y Python
+
+Dentro de un proyecto, correr, compilar, probar, ver-rust, explicar y estadisticas
+sin archivo usan src/principal.clb.
   culebra --version                            muestra la versión
   culebra ayuda                                muestra esta ayuda
 ";
 
+/// El proyecto del archivo que se compila, si tiene `culebra.toml`.
+static PROYECTO: std::sync::OnceLock<Option<culebra::proyecto::Proyecto>> =
+    std::sync::OnceLock::new();
+
+/// En un proyecto, las órdenes sin archivo usan `src/principal.clb`.
+fn principal_del_proyecto() -> Result<String, String> {
+    let actual = env::current_dir().map_err(|e| format!("error: {e}"))?;
+    match culebra::proyecto::buscar(&actual) {
+        Some(Ok(proyecto)) => Ok(proyecto.principal().display().to_string()),
+        Some(Err(error)) => Err(error),
+        None => Err("error: aquí no hay un culebra.toml.\nIndica un archivo, como culebra correr programa.clb, o crea un proyecto con culebra nuevo nombre".to_string()),
+    }
+}
+
 fn main() -> ExitCode {
-    let argumentos: Vec<String> = env::args().skip(1).collect();
+    let mut argumentos: Vec<String> = env::args().skip(1).collect();
+    // `culebra correr` sin archivo, dentro de un proyecto.
+    if let [orden] = argumentos.as_slice()
+        && matches!(
+            orden.as_str(),
+            "correr" | "compilar" | "probar" | "ver-rust" | "explicar" | "estadisticas"
+        )
+    {
+        match principal_del_proyecto() {
+            Ok(principal) => argumentos.push(principal),
+            Err(mensaje) => {
+                eprintln!("{mensaje}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
     let resultado = match argumentos
         .iter()
         .map(String::as_str)
@@ -52,6 +86,7 @@ fn main() -> ExitCode {
         }),
         ["estadisticas" | "estadísticas", archivo] => estadisticas(archivo),
         ["explicar", archivo] => explicar(archivo),
+        ["probar", archivo] => probar(archivo),
         ["formatear", "--revisar", archivos @ ..] if !archivos.is_empty() => {
             formatear(archivos, false)
         }
@@ -61,6 +96,10 @@ fn main() -> ExitCode {
                 .to_string(),
         ),
         ["doctor"] => Ok(doctor()),
+        ["nuevo", nombre] => culebra::proyecto::crear(Path::new(nombre)).map(|_| {
+            println!("Creé el proyecto {nombre}. Para empezar:\n\n  cd {nombre}\n  culebra correr\n  culebra probar");
+            ExitCode::SUCCESS
+        }),
         ["--version"] | ["-V"] => {
             println!("culebra {}", env!("CARGO_PKG_VERSION"));
             Ok(ExitCode::SUCCESS)
@@ -157,12 +196,51 @@ fn doctor() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Carga un programa con los módulos que importa. Un error ya sale listo para mostrar.
+fn cargar(archivo: &str) -> Result<(culebra::Fuentes, culebra::ast::Programa), String> {
+    let (fuentes, programa) = culebra::cargar(Path::new(archivo));
+    let mut programa = programa.map_err(|error| fuentes.mostrar(&error))?;
+    let carpeta = Path::new(archivo)
+        .parent()
+        .map(|c| {
+            if c.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                c
+            }
+        })
+        .and_then(|c| c.canonicalize().ok());
+    let proyecto = match carpeta.and_then(|c| culebra::proyecto::buscar(&c)) {
+        Some(Ok(proyecto)) => Some(proyecto),
+        Some(Err(error)) => return Err(error),
+        None => None,
+    };
+    // Un crate sin versión en `usar` toma la del manifiesto.
+    if let Some(proyecto) = &proyecto {
+        for uso in &mut programa.usos {
+            if let [rust, nombre] = uso.ruta.as_slice()
+                && rust == "rust"
+                && uso.version.is_none()
+            {
+                uso.version = proyecto.crates.get(nombre).cloned();
+            }
+        }
+    }
+    let _ = PROYECTO.set(proyecto);
+    Ok((fuentes, programa))
+}
+
+fn nombre_de(archivo: &str) -> String {
+    Path::new(archivo)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| archivo.to_string())
+}
+
 fn explicar(archivo: &str) -> Result<ExitCode, String> {
-    let fuente =
-        fs::read_to_string(archivo).map_err(|e| format!("error: no pude leer {archivo}: {e}"))?;
-    let fuente = culebra::normalizar(&fuente);
-    let ciclos =
-        culebra::explicar_paralelismo(&fuente).map_err(|error| error.mostrar(&fuente, archivo))?;
+    let (fuentes, programa) = cargar(archivo)?;
+    let ciclos = culebra::explicar_paralelismo_programa(&programa)
+        .map_err(|error| fuentes.mostrar(&error))?;
     if ciclos.is_empty() {
         println!("El programa no tiene ciclos para.");
     }
@@ -176,10 +254,9 @@ fn explicar(archivo: &str) -> Result<ExitCode, String> {
 }
 
 fn estadisticas(archivo: &str) -> Result<ExitCode, String> {
-    let fuente =
-        fs::read_to_string(archivo).map_err(|e| format!("error: no pude leer {archivo}: {e}"))?;
-    let fuente = culebra::normalizar(&fuente);
-    let conteo = culebra::estadisticas(&fuente).map_err(|error| error.mostrar(&fuente, archivo))?;
+    let (fuentes, programa) = cargar(archivo)?;
+    let conteo =
+        culebra::estadisticas_programa(&programa).map_err(|error| fuentes.mostrar(&error))?;
     let total = conteo.total();
     let porcentaje = |n: usize| {
         if total == 0 {
@@ -208,14 +285,9 @@ fn estadisticas(archivo: &str) -> Result<ExitCode, String> {
 }
 
 fn a_python(archivo: &str) -> Result<String, String> {
-    let fuente =
-        fs::read_to_string(archivo).map_err(|e| format!("error: no pude leer {archivo}: {e}"))?;
-    let fuente = culebra::normalizar(&fuente);
-    let nombre = Path::new(archivo)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| archivo.to_string());
-    culebra::traducir_a_python(&fuente, &nombre).map_err(|error| error.mostrar(&fuente, archivo))
+    let (fuentes, programa) = cargar(archivo)?;
+    culebra::traducir_programa_a_python(&programa, &nombre_de(archivo))
+        .map_err(|error| fuentes.mostrar(&error))
 }
 
 fn traducir(archivo: &str) -> Result<String, String> {
@@ -223,28 +295,68 @@ fn traducir(archivo: &str) -> Result<String, String> {
 }
 
 fn compilar_fuente(archivo: &str) -> Result<culebra::Compilado, String> {
-    let fuente =
-        fs::read_to_string(archivo).map_err(|e| format!("error: no pude leer {archivo}: {e}"))?;
-    // Los errores se muestran sobre el texto normalizado, para que la marca caiga en su columna.
-    let fuente = culebra::normalizar(&fuente);
-    let nombre = Path::new(archivo)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| archivo.to_string());
-    culebra::compilar(&fuente, &nombre).map_err(|error| error.mostrar(&fuente, archivo))
+    let (fuentes, programa) = cargar(archivo)?;
+    culebra::compilar_programa(&programa, &nombre_de(archivo))
+        .map_err(|error| fuentes.mostrar(&error))
 }
 
 /// Compila el archivo y devuelve la ruta del ejecutable. Sin `salida`, el ejecutable se
 /// llama como el archivo, sin extensión, en la carpeta actual.
 fn compilar(archivo: &str, salida: Option<&Path>) -> Result<PathBuf, String> {
     let compilado = compilar_fuente(archivo)?;
-    let nombre = Path::new(archivo)
-        .file_stem()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "programa".to_string());
+    // En un proyecto, el ejecutable se llama como el proyecto.
+    let nombre = match PROYECTO.get().and_then(Option::as_ref) {
+        Some(proyecto) => proyecto.nombre.clone(),
+        None => Path::new(archivo)
+            .file_stem()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "programa".to_string()),
+    };
     let salida = salida
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from(format!("{nombre}{}", env::consts::EXE_SUFFIX)));
+    construir(compilado, nombre, salida)
+}
+
+/// `culebra probar`: compila las funciones `prueba_*` del archivo y las corre.
+fn probar(archivo: &str) -> Result<ExitCode, String> {
+    let (fuentes, programa) = cargar(archivo)?;
+    let (compilado, pruebas) = culebra::compilar_programa_pruebas(&programa, &nombre_de(archivo))
+        .map_err(|error| fuentes.mostrar(&error))?;
+    if pruebas.is_empty() {
+        println!("{archivo} no tiene pruebas: escribe funciones que empiecen con prueba_");
+        return Ok(ExitCode::SUCCESS);
+    }
+    let nombre = format!(
+        "pruebas-{}",
+        Path::new(archivo)
+            .file_stem()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    );
+    let ejecutable = env::temp_dir().join(format!(
+        "culebra-{}-{nombre}{}",
+        std::process::id(),
+        env::consts::EXE_SUFFIX
+    ));
+    construir(compilado, nombre, ejecutable.clone())?;
+    let estado = Command::new(&ejecutable).status();
+    let _ = fs::remove_file(&ejecutable);
+    let estado = estado.map_err(|e| format!("error: no pude correr las pruebas: {e}"))?;
+    Ok(if estado.success() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+/// Convierte el Rust generado en un ejecutable en `salida`: con rustc, o con cargo si el
+/// programa usa crates.
+fn construir(
+    compilado: culebra::Compilado,
+    nombre: String,
+    salida: PathBuf,
+) -> Result<PathBuf, String> {
     if !compilado.crates.is_empty() {
         return compilar_con_cargo(&compilado, &Destino::Ejecutable(nombre), salida);
     }
@@ -309,15 +421,10 @@ fn compilar_para_python(archivo: &str, salida: Option<&Path>) -> Result<PathBuf,
              (por ejemplo, rapido.clb)"
         ));
     }
-    let fuente =
-        fs::read_to_string(archivo).map_err(|e| format!("error: no pude leer {archivo}: {e}"))?;
-    let fuente = culebra::normalizar(&fuente);
-    let nombre_archivo = Path::new(archivo)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let (compilado, avisos) = culebra::compilar_para_python(&fuente, &nombre_archivo, &modulo)
-        .map_err(|error| error.mostrar(&fuente, archivo))?;
+    let (fuentes, programa) = cargar(archivo)?;
+    let (compilado, avisos) =
+        culebra::compilar_programa_para_python(&programa, &nombre_de(archivo), &modulo)
+            .map_err(|error| fuentes.mostrar(&error))?;
     for aviso in avisos {
         eprintln!("aviso: {aviso}");
     }
@@ -400,6 +507,16 @@ fn compilar_con_cargo(
         }
     };
     escribir(fuentes.join(principal), &compilado.rust)?;
+    // En un proyecto, las versiones exactas de los crates quedan en culebra.lock.
+    let bloqueo = PROYECTO
+        .get()
+        .and_then(Option::as_ref)
+        .map(|p| p.raiz.join(culebra::proyecto::BLOQUEO));
+    if let Some(bloqueo) = &bloqueo
+        && bloqueo.is_file()
+    {
+        let _ = fs::copy(bloqueo, carpeta.join("Cargo.lock"));
+    }
 
     let resultado = Command::new("cargo")
         .args(["build", "--release", "--quiet"])
@@ -430,6 +547,9 @@ fn compilar_con_cargo(
             )
         };
         return Err(format!("error: {explicacion}.\n\n{detalle}"));
+    }
+    if let Some(bloqueo) = &bloqueo {
+        let _ = fs::copy(carpeta.join("Cargo.lock"), bloqueo);
     }
     let construido = carpeta.join("target").join("release").join(match destino {
         Destino::Ejecutable(_) => format!("programa_culebra{}", env::consts::EXE_SUFFIX),

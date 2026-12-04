@@ -1,0 +1,4 @@
+importar a
+
+función principal():
+    imprimir(de_a(), de_b())

@@ -1,0 +1,2 @@
+función _secreto() -> Entero:
+    regresa 42

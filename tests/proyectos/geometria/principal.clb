@@ -1,0 +1,9 @@
+# Un programa de dos archivos: lo de geometria.clb se usa con y sin el nombre del módulo.
+importar geometria
+
+función principal():
+    p = geometria.Punto(0, 0)
+    q = Punto(3, 4)
+    puntos: Lista[geometria.Punto] = [p, q]
+    imprimir(geometria.distancia(p, q), distancia(q, p), longitud(puntos))
+    imprimir(geometria.dividir(1, 0))
