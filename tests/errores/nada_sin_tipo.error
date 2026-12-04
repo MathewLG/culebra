@@ -1,0 +1,6 @@
+error: no sé de qué tipo es este nada
+ --> tests/errores/nada_sin_tipo.clb:2:17
+  |
+2 |     resultado = nada
+  |                 ^
+  = ayuda: dale tipo a la variable, por ejemplo: x: Opción[Entero] = nada

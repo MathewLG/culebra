@@ -1,0 +1,4 @@
+función principal():
+    imprimir("antes")
+    x: Opción[Entero] = nada
+    imprimir(x.valor())

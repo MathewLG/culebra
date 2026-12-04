@@ -1,0 +1,6 @@
+error: ? solo se usa dentro de una función que regresa un Resultado
+ --> tests/errores/probar_fuera_de_resultado.clb:7:23
+  |
+7 |     x = dividir(10, 2)?
+  |                       ^
+  = ayuda: revisa el valor con coincidir, o cambia el tipo de regreso de la función

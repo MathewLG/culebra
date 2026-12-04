@@ -27,11 +27,15 @@ enum Tipo {
     ListaTexto,
     /// La estructura `Caja` que todo programa generado define.
     Caja,
+    OpcionEntero,
+    ResultadoEntero,
+    /// La enumeración `Color` que todo programa generado define.
+    Color,
 }
 
 const TIPOS: [Tipo; 4] = [Tipo::Entero, Tipo::Decimal, Tipo::Texto, Tipo::Booleano];
 
-const TODOS: [Tipo; 7] = [
+const TODOS: [Tipo; 10] = [
     Tipo::Entero,
     Tipo::Decimal,
     Tipo::Texto,
@@ -39,11 +43,30 @@ const TODOS: [Tipo; 7] = [
     Tipo::ListaEntero,
     Tipo::ListaTexto,
     Tipo::Caja,
+    Tipo::OpcionEntero,
+    Tipo::ResultadoEntero,
+    Tipo::Color,
 ];
 
 /// Las listas generadas nunca quedan vacías (no se usa `sacar` ni `limpiar`), así que
 /// `lista[0]` y `lista[-1]` siempre existen.
 const ESTRUCTURA: &str = "estructura Caja:\n    n: Entero\n    t: Texto\n    l: Lista[Entero]\n";
+
+/// Tipos y funciones fijos al inicio de cada programa: `cuarto` usa `?`.
+const PRELUDIO: &str = "\
+enumeración Color:
+    Rojo
+    Mezcla(a: Entero, b: Texto)
+
+función mitad(n: Entero) -> Resultado[Entero, Texto]:
+    si n % 2 == 0:
+        regresa ok(n // 2)
+    regresa error(\"impar\")
+
+función cuarto(n: Entero) -> Resultado[Entero, Texto]:
+    m = mitad(n)?
+    regresa mitad(m)
+";
 
 impl Tipo {
     fn nombre(self) -> &'static str {
@@ -55,6 +78,9 @@ impl Tipo {
             Tipo::ListaEntero => "Lista[Entero]",
             Tipo::ListaTexto => "Lista[Texto]",
             Tipo::Caja => "Caja",
+            Tipo::OpcionEntero => "Opción[Entero]",
+            Tipo::ResultadoEntero => "Resultado[Entero, Texto]",
+            Tipo::Color => "Color",
         }
     }
 }
@@ -155,6 +181,12 @@ impl Generador {
         nombre
     }
 
+    /// Un nombre sin los nombres peligrosos: en un patrón, `_` significa "ignorar el dato".
+    fn nombre_comun(&mut self, prefijo: &str) -> String {
+        self.contador += 1;
+        format!("{prefijo}{}", self.contador)
+    }
+
     fn visibles(&self, tipo: Tipo, asignables: bool) -> Vec<String> {
         self.ambitos
             .iter()
@@ -177,6 +209,7 @@ impl Generador {
 
     fn programa(mut self) -> String {
         self.salida.push_str(ESTRUCTURA);
+        self.salida.push_str(PRELUDIO);
         for _ in 0..self.azar.hasta(4) {
             self.funcion();
         }
@@ -248,12 +281,28 @@ impl Generador {
 
     fn sentencia(&mut self, sangria: usize) {
         let anidar = sangria < 4;
-        match self.azar.hasta(15) {
+        match self.azar.hasta(17) {
             0..=2 => {
                 let tipo = *self.azar.elegir(&TODOS);
-                let valor = self.expresion(tipo, 3);
                 let nombre = self.nombre_nuevo("v");
-                self.linea(sangria, &format!("{nombre} = {valor}"));
+                // `nada`, `ok` y `error` necesitan que el tipo esté escrito.
+                let (valor, anotacion) = match tipo {
+                    Tipo::OpcionEntero if self.azar.probabilidad(40) => ("nada".to_string(), true),
+                    Tipo::ResultadoEntero if self.azar.probabilidad(50) => {
+                        let valor = if self.azar.probabilidad(50) {
+                            format!("ok({})", self.expresion(Tipo::Entero, 2))
+                        } else {
+                            format!("error({})", self.expresion(Tipo::Texto, 2))
+                        };
+                        (valor, true)
+                    }
+                    _ => (self.expresion(tipo, 3), self.azar.probabilidad(10)),
+                };
+                if anotacion {
+                    self.linea(sangria, &format!("{nombre}: {} = {valor}", tipo.nombre()));
+                } else {
+                    self.linea(sangria, &format!("{nombre} = {valor}"));
+                }
                 self.declarar(nombre, tipo, false);
             }
             3 => {
@@ -320,6 +369,7 @@ impl Generador {
             }
             12 | 13 => self.cambiar_coleccion(sangria),
             14 if anidar && self.ciclos < 2 => self.para_en(sangria),
+            15 | 16 if anidar => self.coincidir(sangria),
             _ => self.imprimir(sangria),
         }
     }
@@ -360,6 +410,64 @@ impl Generador {
             }
         };
         self.linea(sangria, &linea);
+    }
+
+    fn coincidir(&mut self, sangria: usize) {
+        let tipo = *self.azar.elegir(&[
+            Tipo::Color,
+            Tipo::OpcionEntero,
+            Tipo::ResultadoEntero,
+            Tipo::Entero,
+            Tipo::Texto,
+        ]);
+        let valor = self.expresion(tipo, 2);
+        self.linea(sangria, &format!("coincidir {valor}:"));
+        let casos: Vec<(String, Vec<(String, Tipo)>)> = match tipo {
+            Tipo::Color => {
+                let a = self.nombre_comun("a");
+                let mut casos = vec![("Rojo".to_string(), vec![])];
+                if self.azar.probabilidad(50) {
+                    casos.push((format!("Mezcla({a}, _)"), vec![(a, Tipo::Entero)]));
+                } else {
+                    let b = self.nombre_comun("b");
+                    casos.push((
+                        format!("Color.Mezcla({a}, {b})"),
+                        vec![(a, Tipo::Entero), (b, Tipo::Texto)],
+                    ));
+                }
+                casos
+            }
+            Tipo::OpcionEntero => {
+                let x = self.nombre_comun("x");
+                vec![
+                    ("nada".to_string(), vec![]),
+                    (format!("algo({x})"), vec![(x, Tipo::Entero)]),
+                ]
+            }
+            Tipo::ResultadoEntero => {
+                let x = self.nombre_comun("x");
+                let e = self.nombre_comun("e");
+                vec![
+                    (format!("ok({x})"), vec![(x, Tipo::Entero)]),
+                    (format!("error({e})"), vec![(e, Tipo::Texto)]),
+                ]
+            }
+            Tipo::Entero => vec![
+                ("0".to_string(), vec![]),
+                ("-1".to_string(), vec![]),
+                ("_".to_string(), vec![]),
+            ],
+            _ => vec![("\"hola\"".to_string(), vec![]), ("_".to_string(), vec![])],
+        };
+        for (patron, variables) in casos {
+            self.linea(sangria + 1, &format!("caso {patron}:"));
+            self.ambitos.push(Vec::new());
+            for (nombre, tipo) in variables {
+                self.declarar(nombre, tipo, false);
+            }
+            self.bloque_azar(sangria + 2, 1, 2);
+            self.ambitos.pop();
+        }
     }
 
     /// Recorre una copia de una lista, para que el cuerpo pueda agregarle elementos sin
@@ -471,6 +579,13 @@ impl Generador {
                     format!("{lista}.contar({})", self.expresion(Tipo::Entero, p))
                 }
                 6 => format!("{}.n", self.expresion(Tipo::Caja, p)),
+                7 => {
+                    let tipo = *self
+                        .azar
+                        .elegir(&[Tipo::OpcionEntero, Tipo::ResultadoEntero]);
+                    let valor = self.expresion(tipo, p);
+                    format!("{valor}.valor_o({})", self.expresion(Tipo::Entero, p))
+                }
                 _ => {
                     let operador = *self.azar.elegir(&["+", "-", "*", "//", "%"]);
                     let a = self.expresion(Tipo::Entero, p);
@@ -521,6 +636,15 @@ impl Generador {
             },
             Tipo::Booleano => match self.azar.hasta(8) {
                 0 => format!("(no {})", self.expresion(Tipo::Booleano, p)),
+                4 => {
+                    let (tipo, metodo) = *self.azar.elegir(&[
+                        (Tipo::OpcionEntero, "es_algo"),
+                        (Tipo::OpcionEntero, "es_nada"),
+                        (Tipo::ResultadoEntero, "es_ok"),
+                        (Tipo::ResultadoEntero, "es_error"),
+                    ]);
+                    format!("{}.{metodo}()", self.expresion(tipo, p))
+                }
                 5 => {
                     let operador = *self.azar.elegir(&["en", "no en"]);
                     let elemento = self.expresion(Tipo::Entero, p);
@@ -528,7 +652,13 @@ impl Generador {
                     format!("({elemento} {operador} {lista})")
                 }
                 6 => {
-                    let tipo = *self.azar.elegir(&[Tipo::ListaTexto, Tipo::Caja]);
+                    let tipo = *self.azar.elegir(&[
+                        Tipo::ListaTexto,
+                        Tipo::Caja,
+                        Tipo::OpcionEntero,
+                        Tipo::ResultadoEntero,
+                        Tipo::Color,
+                    ]);
                     let operador = *self.azar.elegir(&["==", "!="]);
                     let a = self.expresion(tipo, p);
                     let b = self.expresion(tipo, p);
@@ -570,6 +700,20 @@ impl Generador {
                             .collect();
                         format!("[{}]", elementos.join(", "))
                     }
+                }
+            }
+            Tipo::OpcionEntero => format!("algo({})", self.expresion(Tipo::Entero, p)),
+            Tipo::ResultadoEntero => {
+                let funcion = *self.azar.elegir(&["mitad", "cuarto"]);
+                format!("{funcion}({})", self.expresion(Tipo::Entero, p))
+            }
+            Tipo::Color => {
+                if self.azar.probabilidad(30) {
+                    "Color.Rojo".to_string()
+                } else {
+                    let a = self.expresion(Tipo::Entero, p);
+                    let b = self.expresion(Tipo::Texto, p);
+                    format!("Color.Mezcla({a}, {b})")
                 }
             }
             Tipo::Caja => {
@@ -665,6 +809,9 @@ impl Generador {
                 self.azar.elegir(&opciones).to_string()
             }
             Tipo::Caja => "Caja(1, \"caja\", [1])".to_string(),
+            Tipo::OpcionEntero => "algo(1)".to_string(),
+            Tipo::ResultadoEntero => "mitad(4)".to_string(),
+            Tipo::Color => "Color.Rojo".to_string(),
         }
     }
 

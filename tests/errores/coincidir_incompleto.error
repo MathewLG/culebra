@@ -1,0 +1,6 @@
+error: este coincidir no cubre todos los valores de Semaforo
+ --> tests/errores/coincidir_incompleto.clb:8:5
+  |
+8 |     coincidir s:
+  |     ^
+  = ayuda: faltan los casos: Amarillo; o agrega caso _: al final

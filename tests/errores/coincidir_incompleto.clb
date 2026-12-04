@@ -1,0 +1,12 @@
+enumeración Semaforo:
+    Rojo
+    Amarillo
+    Verde
+
+función principal():
+    s = Semaforo.Verde
+    coincidir s:
+        caso Rojo:
+            imprimir("alto")
+        caso Verde:
+            imprimir("siga")

@@ -5,7 +5,46 @@ use crate::error::Posicion;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Programa {
     pub estructuras: Vec<Estructura>,
+    pub enumeraciones: Vec<Enumeracion>,
     pub funciones: Vec<Funcion>,
+}
+
+/// `enumeración Nombre:` con sus variantes; cada variante puede llevar datos.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Enumeracion {
+    pub nombre: String,
+    pub variantes: Vec<Variante>,
+    pub posicion: Posicion,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Variante {
+    pub nombre: String,
+    pub campos: Vec<Parametro>,
+    pub posicion: Posicion,
+}
+
+/// Un `caso` de `coincidir`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Caso {
+    pub patron: Patron,
+    pub cuerpo: Vec<Sentencia>,
+    pub posicion: Posicion,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Patron {
+    /// `caso _:` coincide con cualquier valor.
+    Comodin,
+    /// Un número, un texto o un Booleano.
+    Literal(Expresion),
+    /// `caso nada:`
+    Nada,
+    /// `caso Circulo(r):`, `caso algo(x):`, `caso ok(v):`. Cada enlace es un nombre o `_`.
+    Variante {
+        nombre: String,
+        enlaces: Vec<Option<String>>,
+    },
 }
 
 /// `estructura Nombre:` con sus campos, cada uno con su tipo.
@@ -67,9 +106,11 @@ pub struct Argumento {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Sentencia {
     Expresion(Expresion),
-    /// `destino = valor`, o `destino += valor` cuando `operador` existe.
+    /// `destino = valor`, o `destino += valor` cuando `operador` existe. `tipo` existe en
+    /// `nombre: Tipo = valor`.
     Asignacion {
-        destino: Destino,
+        destino: Box<Destino>,
+        tipo: Option<TipoEscrito>,
         operador: Option<OperadorBinario>,
         valor: Expresion,
         posicion: Posicion,
@@ -97,6 +138,11 @@ pub enum Sentencia {
     },
     Romper(Posicion),
     Continuar(Posicion),
+    Coincidir {
+        valor: Expresion,
+        casos: Vec<Caso>,
+        posicion: Posicion,
+    },
 }
 
 impl Sentencia {
@@ -108,6 +154,7 @@ impl Sentencia {
             | Sentencia::Mientras { posicion, .. }
             | Sentencia::Para { posicion, .. }
             | Sentencia::Regresa { posicion, .. }
+            | Sentencia::Coincidir { posicion, .. }
             | Sentencia::Romper(posicion)
             | Sentencia::Continuar(posicion) => *posicion,
         }
@@ -165,6 +212,15 @@ pub enum Expresion {
         elementos: Vec<Expresion>,
         posicion: Posicion,
     },
+    /// `nada`: una `Opción` sin valor.
+    Nada {
+        posicion: Posicion,
+    },
+    /// `valor?`: si es un error (o `nada`), la función lo regresa en ese momento.
+    Probar {
+        valor: Box<Expresion>,
+        posicion: Posicion,
+    },
     /// Un tipo con argumentos usado como constructor: `Lista[Entero]()`.
     Construir {
         tipo: TipoEscrito,
@@ -198,6 +254,8 @@ impl Expresion {
             | Expresion::Indice { posicion, .. }
             | Expresion::Lista { posicion, .. }
             | Expresion::Construir { posicion, .. }
+            | Expresion::Nada { posicion }
+            | Expresion::Probar { posicion, .. }
             | Expresion::Binaria { posicion, .. }
             | Expresion::Unaria { posicion, .. } => *posicion,
         }

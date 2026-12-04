@@ -1,0 +1,6 @@
+enumeración Semaforo:
+    Rojo
+    Verde
+
+función principal():
+    s = Semaforo.Azul

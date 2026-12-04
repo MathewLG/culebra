@@ -1,0 +1,15 @@
+[Forma.Circulo(radio=1.0), Forma.Rectangulo(ancho=3.0, alto=2.0), Forma.Vacio]
+3.0
+6.0
+0.0
+ok(30) error('división entre cero') error('división entre cero')
+algo(1) nada
+está en 0
+nada verdadero 2.0 0
+tres
+verdadero falso
+[1, 2, 3, 5, 8, 9]
+Arbol.Nodo(izquierda=Arbol.Hoja, valor=7, derecha=Arbol.Hoja)
+sí no hola ?
+verdadero 1
+falso -1
