@@ -1,30 +1,39 @@
 //! Análisis sintáctico: convierte los tokens en el árbol del programa.
 //!
 //! ```text
-//! programa   = { "usar" NOMBRE { "::" NOMBRE } | función | estructura | enumeración }
-//! estructura = "estructura" NOMBRE ":" NuevaLinea Indentar { NOMBRE ":" TIPO NuevaLinea } Desindentar
+//! programa   = { "usar" NOMBRE { "::" NOMBRE } | "importar" NOMBRE | constante
+//!              | función | estructura | enumeración }
+//! constante  = NOMBRE "=" expresión NuevaLinea
+//! estructura = "estructura" NOMBRE ":" NuevaLinea Indentar { NOMBRE ":" TIPO NuevaLinea | método } Desindentar
+//! método     = "función" NOMBRE "(" "yo" { "," parámetro } ")" [ "->" TIPO ] ":" bloque
 //! enumeración = "enumeración" NOMBRE ":" NuevaLinea Indentar { variante NuevaLinea } Desindentar
 //! variante   = NOMBRE [ "(" parámetro { "," parámetro } ")" ]
 //! función    = "función" NOMBRE "(" [ parámetro { "," parámetro } ] ")" [ "->" TIPO ] ":" bloque
 //! parámetro  = NOMBRE ":" TIPO
-//! TIPO       = NOMBRE [ "[" TIPO { "," TIPO } "]" ]
+//! TIPO       = NOMBRE [ "." NOMBRE ] [ "[" TIPO { "," TIPO } "]" ]
 //! bloque     = NuevaLinea Indentar { sentencia } Desindentar
 //! sentencia  = "si" expresión ":" bloque { "sino" "si" expresión ":" bloque } [ "sino" ":" bloque ]
 //!            | "mientras" expresión ":" bloque
-//!            | "para" NOMBRE [ "," NOMBRE ] "en" expresión ":" bloque
-//!            | "regresa" [ expresión ] NuevaLinea
+//!            | "para" NOMBRE { "," NOMBRE } "en" expresión ":" bloque
+//!            | "regresa" [ tupla ] NuevaLinea
 //!            | "romper" NuevaLinea | "continuar" NuevaLinea
 //!            | "coincidir" expresión ":" NuevaLinea Indentar { "caso" patrón ":" bloque } Desindentar
-//!            | NOMBRE ":" TIPO "=" expresión NuevaLinea
-//!            | destino ( "=" | "+=" | "-=" | "*=" | "/=" | "//=" | "%=" ) expresión NuevaLinea
+//!            | NOMBRE ":" TIPO "=" tupla NuevaLinea
+//!            | NOMBRE "," NOMBRE { "," NOMBRE } "=" tupla NuevaLinea
+//!            | destino ( "=" | "+=" | "-=" | "*=" | "/=" | "//=" | "%=" ) tupla NuevaLinea
 //!            | expresión NuevaLinea
+//! tupla      = expresión { "," expresión }
 //! destino    = NOMBRE | expresión "[" expresión "]" | expresión "." NOMBRE
 //! patrón     = "_" | "nada" | literal | NOMBRE [ "." NOMBRE ] [ "(" enlace { "," enlace } ")" ]
 //! valores    = "[" [ expresión { "," expresión } ] "]"
 //!            | "[" expresión "para" NOMBRE [ "," NOMBRE ] "en" expresión [ "si" expresión ] "]"
 //!            | "{" [ expresión ":" expresión { "," expresión ":" expresión } ] "}"
+//!            | "(" expresión "," [ expresión { "," expresión } ] ")"
 //!            | NOMBRE "=>" expresión
+//!            | "(" [ NOMBRE { "," NOMBRE } ] ")" "=>" expresión
 //! ```
+//!
+//! La especificación completa, con ejemplos que se prueban, está en `docs/especificacion.md`.
 //!
 //! Las expresiones siguen esta precedencia, de menor a mayor: `o`, `y`, `no`, comparaciones
 //! (incluidas `en` y `no en`), `+ -`, `* / // %`, el signo `-`, `**`, y por último los valores con

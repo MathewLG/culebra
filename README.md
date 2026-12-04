@@ -30,7 +30,7 @@ Culebra traduce tu programa a Rust y deja que el compilador de Rust lo convierta
 
 ## Estado
 
-**Fase 2: datos.** Lo que ya funciona:
+La [especificación](docs/especificacion.md) describe el lenguaje completo; cada ejemplo que trae es una prueba. Lo que ya funciona:
 
 - **Tipos:** `Entero` (64 bits), `Decimal`, `Texto` y `Booleano` (`verdadero`, `falso`).
 - **Variables:** se crean al asignarlas (`total = 0`) y conservan su tipo. También `+=`, `-=`, `*=`, `/=`, `//=` y `%=`.
