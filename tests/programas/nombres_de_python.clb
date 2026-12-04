@@ -1,0 +1,9 @@
+# Las palabras de Python sirven como nombres propios cuando no se usan como en Python.
+función match(x: Entero) -> Entero:
+    regresa x * 2
+
+función principal():
+    imprimir(match(4))
+    match(1)
+    print = "no es print"
+    imprimir(print)

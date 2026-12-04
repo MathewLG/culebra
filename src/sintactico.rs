@@ -60,7 +60,10 @@ impl Analizador<'_> {
                 Tipo::NuevaLinea => self.avanzar(),
                 Tipo::Funcion => funciones.push(self.funcion()?),
                 Tipo::Estructura => estructuras.push(self.estructura()?),
-                Tipo::Identificador(ref nombre) if palabra_de_python(nombre).is_some() => {
+                Tipo::Identificador(ref nombre)
+                    if palabra_de_python(nombre).is_some()
+                        && matches!(self.ver_siguiente().tipo, Tipo::Identificador(_)) =>
+                {
                     return Err(self.palabra_de_python(nombre));
                 }
                 Tipo::Enumeracion => enumeraciones.push(self.enumeracion()?),
@@ -334,8 +337,14 @@ impl Analizador<'_> {
                 Ok(Sentencia::Continuar(posicion))
             }
             Tipo::Coincidir => self.coincidir(),
+            // `match(x)` o `match.campo` pueden ser una función o variable del usuario.
             Tipo::Identificador(nombre)
-                if palabra_de_python(&nombre).is_some() && !asigna_despues =>
+                if palabra_de_python(&nombre).is_some()
+                    && !asigna_despues
+                    && !matches!(
+                        self.ver_siguiente().tipo,
+                        Tipo::ParenIzq | Tipo::Punto | Tipo::CorcheteIzq
+                    ) =>
             {
                 Err(self.palabra_de_python(&nombre))
             }
