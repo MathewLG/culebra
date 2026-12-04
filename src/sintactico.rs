@@ -27,7 +27,7 @@
 //! ```
 //!
 //! Las expresiones siguen esta precedencia, de menor a mayor: `o`, `y`, `no`, comparaciones
-//! (incluidas `en` y `no en`), `+ -`, `* / // %`, el signo `-`, y por último los valores con
+//! (incluidas `en` y `no en`), `+ -`, `* / // %`, el signo `-`, `**`, y por último los valores con
 //! sus sufijos: llamadas, `.campo`, `.método(...)`, índices `[i]` y `?`.
 
 use crate::ast::{
@@ -666,7 +666,25 @@ impl Analizador<'_> {
                 posicion,
             });
         }
-        self.sufijos()
+        self.potencia()
+    }
+
+    /// `base ** exponente`, que se agrupa a la derecha y pesa más que el signo, como en
+    /// Python: `-2 ** 2` es `-(2 ** 2)` y `2 ** 3 ** 2` es `2 ** (3 ** 2)`.
+    fn potencia(&mut self) -> Result<Expresion, Error> {
+        let base = self.sufijos()?;
+        if self.ver().tipo != Tipo::Potencia {
+            return Ok(base);
+        }
+        let posicion = self.ver().posicion;
+        self.avanzar();
+        let exponente = self.signo()?;
+        Ok(binaria(
+            OperadorBinario::Potencia,
+            base,
+            exponente,
+            posicion,
+        ))
     }
 
     /// Un valor seguido de `.campo`, `.método(...)` o `[índice]`, en cualquier orden.
@@ -1139,6 +1157,7 @@ fn describir(tipo: &Tipo) -> String {
         Tipo::Mas => "'+'",
         Tipo::Menos => "'-'",
         Tipo::Por => "'*'",
+        Tipo::Potencia => "'**'",
         Tipo::Entre => "'/'",
         Tipo::EntreEntero => "'//'",
         Tipo::Residuo => "'%'",

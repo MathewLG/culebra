@@ -10,3 +10,6 @@ función principal():
     lista: Lista[Entero] = [match(5)]
     case: Entero = 3
     imprimir(lista, case)
+    # En Python una variable taparía a la función del mismo nombre; la traducción lo evita.
+    match: Lista[Entero] = [match(5)]
+    imprimir(match)

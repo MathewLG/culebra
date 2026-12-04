@@ -179,6 +179,9 @@ pub enum FormaExpresion {
     Texto(Vec<Parte>),
     Booleano(bool),
     Variable(String),
+    /// La última lectura de una variable: el valor se mueve en lugar de contarse otra vez.
+    /// Lo pone el análisis de [`crate::propiedad`].
+    Mover(String),
     /// En una asignación compuesta a un elemento o campo, el valor que había antes.
     Actual,
     /// Llamada a una función del programa. `argumentos` va en el orden de los parámetros;

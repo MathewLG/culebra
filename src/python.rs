@@ -10,7 +10,7 @@
 //! apoyo empieza con `_`, y los nombres del usuario que podrían chocar con Python o con el
 //! apoyo llevan el prefijo `v_`, igual que en el generador de Rust.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 use crate::ast::{OperadorBinario, OperadorUnario};
@@ -72,6 +72,31 @@ def _residuo(a, b):
     if b == 0:
         _falla("división entre cero")
     return a % b
+
+
+def _potencia(base, exponente):
+    if exponente < 0:
+        _falla("un exponente negativo da un Decimal; escribe decimal(base) ** exponente")
+    if exponente == 0:
+        return 1
+    if base in (0, 1):
+        return base
+    if base == -1:
+        return 1 if exponente % 2 == 0 else -1
+    if exponente > 64:
+        _falla("una potencia dio un resultado que no cabe en un Entero")
+    return _entero(base**exponente, "una potencia")
+
+
+def _potencia_decimal(base, exponente):
+    if base == 0 and exponente < 0:
+        _falla("división entre cero")
+    if base < 0 and exponente == exponente and exponente not in (float("inf"), float("-inf")) and exponente != int(exponente):
+        _falla("una potencia con base negativa y exponente con decimales no da un número real")
+    try:
+        return base**exponente
+    except OverflowError:
+        _falla("una potencia dio un resultado demasiado grande para un Decimal")
 
 
 def _dividir(a, b):
@@ -328,6 +353,7 @@ pub fn traducir(programa: &Programa, archivo: &str) -> String {
                 })
             })
             .collect(),
+        variables: variables_del_programa(programa),
     };
     let _ = writeln!(
         traductor.python,
@@ -356,6 +382,9 @@ struct Traductor {
     parametros: HashMap<String, Vec<String>>,
     /// Los campos de cada variante, para leer los datos que nombra un caso.
     variantes: HashMap<(String, String), Vec<String>>,
+    /// Los nombres de variables del programa. En Culebra una función, un tipo y una variable
+    /// pueden llamarse igual; en Python no, así que la función o el tipo cambian de nombre.
+    variables: HashSet<String>,
 }
 
 impl Traductor {
@@ -390,7 +419,7 @@ impl Traductor {
         self.python.push_str("\n\n");
         self.clase(
             0,
-            &variable(&estructura.nombre),
+            &self.global(&estructura.nombre),
             &estructura.nombre,
             &estructura.campos,
         );
@@ -400,7 +429,8 @@ impl Traductor {
     /// igual que en Culebra: `Forma.Circulo(radio=2.0)`.
     fn enumeracion(&mut self, enumeracion: &Enumeracion) {
         self.python.push_str("\n\n");
-        self.linea(0, &format!("class {}:", variable(&enumeracion.nombre)));
+        let nombre = self.global(&enumeracion.nombre);
+        self.linea(0, &format!("class {nombre}:"));
         for (indice, (variante, campos)) in enumeracion.variantes.iter().enumerate() {
             if indice > 0 {
                 self.python.push('\n');
@@ -424,7 +454,7 @@ impl Traductor {
             0,
             &format!(
                 "def {}({}):",
-                nombre_funcion(&funcion.nombre),
+                self.global(&funcion.nombre),
                 parametros.join(", ")
             ),
         );
@@ -587,7 +617,7 @@ impl Traductor {
                     Some(format!("{valor_v} == {}", self.expresion(literal)))
                 }
                 Patron::Variante { variante, .. } => {
-                    Some(condicion_de_variante(&valor.tipo, variante, &valor_v))
+                    Some(self.condicion_de_variante(&valor.tipo, variante, &valor_v))
                 }
             };
             let entrada = match (&condicion, indice) {
@@ -626,7 +656,7 @@ impl Traductor {
             FormaExpresion::Booleano(true) => "True".to_string(),
             FormaExpresion::Booleano(false) => "False".to_string(),
             FormaExpresion::Texto(partes) => self.texto(partes),
-            FormaExpresion::Variable(nombre) => variable(nombre),
+            FormaExpresion::Variable(nombre) | FormaExpresion::Mover(nombre) => variable(nombre),
             FormaExpresion::Actual => "_actual".to_string(),
             FormaExpresion::Llamada {
                 nombre,
@@ -646,7 +676,7 @@ impl Traductor {
                             .join(", ")
                     }
                 };
-                format!("{}({lista})", nombre_funcion(nombre))
+                format!("{}({lista})", self.global(nombre))
             }
             FormaExpresion::Imprimir(argumentos) => {
                 let valores: Vec<String> = argumentos.iter().map(|a| self.expresion(a)).collect();
@@ -672,7 +702,7 @@ impl Traductor {
                     .iter()
                     .map(|(campo, valor)| format!("{}={}", variable(campo), self.expresion(valor)))
                     .collect();
-                format!("{}({})", variable(estructura), campos.join(", "))
+                format!("{}({})", self.global(estructura), campos.join(", "))
             }
             FormaExpresion::Variante {
                 enumeracion,
@@ -685,7 +715,7 @@ impl Traductor {
                     .collect();
                 format!(
                     "{}.{}({})",
-                    variable(enumeracion),
+                    self.global(enumeracion),
                     variable(variante),
                     campos.join(", ")
                 )
@@ -801,6 +831,8 @@ impl Traductor {
             O::Multiplicacion if entero => format!("_multiplicar({a}, {b})"),
             O::DivisionEntera if entero => format!("_dividir_entero({a}, {b})"),
             O::Residuo if entero => format!("_residuo({a}, {b})"),
+            O::Potencia if entero => format!("_potencia({a}, {b})"),
+            O::Potencia => format!("_potencia_decimal({a}, {b})"),
             O::Division => format!("_dividir({a}, {b})"),
             O::DivisionEntera => format!("_dividir_piso({a}, {b})"),
             O::Residuo => format!("_residuo_decimal({a}, {b})"),
@@ -868,21 +900,6 @@ impl Traductor {
             [una] if matches!(partes[0], Parte::Literal(_)) => una.clone(),
             _ => format!("({})", piezas.join(" + ")),
         }
-    }
-}
-
-fn condicion_de_variante(tipo: &Tipo, variante: &str, valor: &str) -> String {
-    match (tipo, variante) {
-        (Tipo::Opcion(_), "algo") => format!("{valor} is not None"),
-        (Tipo::Opcion(_), _) => format!("{valor} is None"),
-        (Tipo::Resultado(..), "ok") => format!("isinstance({valor}, _Ok)"),
-        (Tipo::Resultado(..), _) => format!("isinstance({valor}, _Error)"),
-        (Tipo::Enumeracion(nombre), variante) => format!(
-            "isinstance({valor}, {}.{})",
-            variable(nombre),
-            variable(variante)
-        ),
-        _ => "False".to_string(),
     }
 }
 
@@ -970,11 +987,158 @@ fn variable(nombre: &str) -> String {
     }
 }
 
-fn nombre_funcion(nombre: &str) -> String {
-    if nombre == "principal" {
-        "principal".to_string()
-    } else {
-        variable(nombre)
+/// Las variables de todas las funciones: parámetros, declaradas, de ciclos, de casos y de
+/// comprensiones.
+fn variables_del_programa(programa: &Programa) -> HashSet<String> {
+    fn en_expresion(expresion: &Expresion, nombres: &mut HashSet<String>) {
+        match &expresion.forma {
+            FormaExpresion::Comprension {
+                elemento,
+                variables,
+                fuente,
+                condicion,
+            } => {
+                nombres.extend(variables.iter().cloned());
+                en_expresion(elemento, nombres);
+                if let Some(condicion) = condicion {
+                    en_expresion(condicion, nombres);
+                }
+                match &**fuente {
+                    Fuente::Coleccion(coleccion) => en_expresion(coleccion, nombres),
+                    Fuente::Rango { inicio, fin, paso } => {
+                        en_expresion(inicio, nombres);
+                        en_expresion(fin, nombres);
+                        if let Some(paso) = paso {
+                            en_expresion(paso, nombres);
+                        }
+                    }
+                }
+            }
+            FormaExpresion::Ordenar {
+                lista,
+                clave,
+                descendente,
+            } => {
+                en_expresion(lista, nombres);
+                en_expresion(descendente, nombres);
+                if let Some((parametro, cuerpo)) = clave {
+                    nombres.insert(parametro.clone());
+                    en_expresion(cuerpo, nombres);
+                }
+            }
+            _ => {
+                for hijo in crate::propiedad::hijos_ref(expresion) {
+                    en_expresion(hijo, nombres);
+                }
+            }
+        }
+    }
+    fn en_bloque(sentencias: &[Sentencia], nombres: &mut HashSet<String>) {
+        for sentencia in sentencias {
+            let mut expresiones: Vec<&Expresion> = Vec::new();
+            match &sentencia.forma {
+                FormaSentencia::Declarar { nombre, valor, .. }
+                | FormaSentencia::Asignar { nombre, valor } => {
+                    nombres.insert(nombre.clone());
+                    expresiones.push(valor);
+                }
+                FormaSentencia::Expresion(valor) | FormaSentencia::Regresa(Some(valor)) => {
+                    expresiones.push(valor);
+                }
+                FormaSentencia::AsignarIndice {
+                    objeto,
+                    indice,
+                    valor,
+                } => expresiones.extend([objeto, indice, valor]),
+                FormaSentencia::AsignarCampo { objeto, valor, .. } => {
+                    expresiones.extend([objeto, valor]);
+                }
+                FormaSentencia::Si { ramas, sino } => {
+                    for (condicion, cuerpo) in ramas {
+                        expresiones.push(condicion);
+                        en_bloque(cuerpo, nombres);
+                    }
+                    if let Some(cuerpo) = sino {
+                        en_bloque(cuerpo, nombres);
+                    }
+                }
+                FormaSentencia::Mientras { condicion, cuerpo } => {
+                    expresiones.push(condicion);
+                    en_bloque(cuerpo, nombres);
+                }
+                FormaSentencia::Para {
+                    variable,
+                    inicio,
+                    fin,
+                    paso,
+                    cuerpo,
+                } => {
+                    nombres.insert(variable.clone());
+                    expresiones.extend([inicio, fin]);
+                    expresiones.extend(paso.iter());
+                    en_bloque(cuerpo, nombres);
+                }
+                FormaSentencia::ParaEn {
+                    variables,
+                    coleccion,
+                    cuerpo,
+                } => {
+                    nombres.extend(variables.iter().cloned());
+                    expresiones.push(coleccion);
+                    en_bloque(cuerpo, nombres);
+                }
+                FormaSentencia::Coincidir { valor, casos } => {
+                    expresiones.push(valor);
+                    for (patron, cuerpo) in casos {
+                        if let Patron::Variante { enlaces, .. } = patron {
+                            nombres.extend(enlaces.iter().flatten().map(|(n, _)| n.clone()));
+                        }
+                        en_bloque(cuerpo, nombres);
+                    }
+                }
+                FormaSentencia::Regresa(None)
+                | FormaSentencia::Romper
+                | FormaSentencia::Continuar => {}
+            }
+            for expresion in expresiones {
+                en_expresion(expresion, nombres);
+            }
+        }
+    }
+    let mut nombres = HashSet::new();
+    for funcion in &programa.funciones {
+        nombres.extend(funcion.parametros.iter().map(|(n, _)| n.clone()));
+        en_bloque(&funcion.cuerpo, &mut nombres);
+    }
+    nombres
+}
+
+impl Traductor {
+    fn condicion_de_variante(&self, tipo: &Tipo, variante: &str, valor: &str) -> String {
+        match (tipo, variante) {
+            (Tipo::Opcion(_), "algo") => format!("{valor} is not None"),
+            (Tipo::Opcion(_), _) => format!("{valor} is None"),
+            (Tipo::Resultado(..), "ok") => format!("isinstance({valor}, _Ok)"),
+            (Tipo::Resultado(..), _) => format!("isinstance({valor}, _Error)"),
+            (Tipo::Enumeracion(nombre), variante) => format!(
+                "isinstance({valor}, {}.{})",
+                self.global(nombre),
+                variable(variante)
+            ),
+            _ => "False".to_string(),
+        }
+    }
+
+    /// El nombre en Python de una función, estructura o enumeración. Si una variable se
+    /// llama igual, lleva un prefijo para que la variable no la tape.
+    fn global(&self, nombre: &str) -> String {
+        if nombre == "principal" {
+            "principal".to_string()
+        } else if self.variables.contains(nombre) {
+            format!("g_{nombre}")
+        } else {
+            variable(nombre)
+        }
     }
 }
 
