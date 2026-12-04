@@ -6,6 +6,11 @@
 //! Así cada vuelta se puede calcular en cualquier hilo y en cualquier orden, y escribir los
 //! resultados después, en orden, da exactamente lo mismo que el ciclo en secuencia.
 //!
+//! El ciclo también puede terminar acumulando en una variable de afuera: `total += valor`
+//! (o `-=`, `*=`). Cada hilo calcula los valores de sus vueltas, y después el hilo principal
+//! los acumula en orden. Como las sumas se hacen en el mismo orden que en secuencia, el
+//! resultado es idéntico, también con `Decimal` y con los desbordes de `Entero`.
+//!
 //! Los valores compartidos de Culebra usan `Rc`, que no puede cruzar entre hilos. Por eso solo
 //! entran números (`Entero`, `Decimal`, `Booleano`) y listas de números, que el hilo lee como
 //! una rebanada prestada (`&[T]`).
@@ -34,11 +39,19 @@ const PURAS: &[&str] = &[
     "mate_log10",
 ];
 
+/// A dónde va el resultado de cada vuelta.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Destino {
+    /// `lista[i] = valor`: la lista donde cada vuelta escribe su elemento.
+    Lista(Expresion),
+    /// `total += valor`: la variable de afuera donde se acumulan, en orden.
+    Acumulador(String),
+}
+
 /// Lo que el generador necesita para repartir un ciclo.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
-    /// La lista donde cada vuelta escribe su elemento.
-    pub escrita: Expresion,
+    pub destino: Destino,
     /// Las listas que el cuerpo solo lee, sin repetir, en el orden en que aparecen.
     pub leidas: Vec<Expresion>,
 }
@@ -79,6 +92,7 @@ pub fn funciones_puras(programa: &Programa) -> HashSet<String> {
                 puras: &puras,
                 variable: None,
                 escrita: None,
+                acumulador: None,
                 leidas: Vec::new(),
                 trabajo: false,
                 en_funcion: true,
@@ -115,6 +129,42 @@ pub fn planear(sentencia: &Sentencia, puras: &HashSet<String>) -> Result<Plan, S
     let Some((ultima, antes)) = cuerpo.split_last() else {
         return Err("el ciclo está vacío".to_string());
     };
+    if let Some((acumulador, valor)) = acumulacion(ultima) {
+        if acumulador == variable {
+            return Err(format!(
+                "la última sentencia cambia la variable del ciclo, '{variable}'"
+            ));
+        }
+        let mut revision = Revision {
+            puras,
+            variable: Some(variable),
+            escrita: None,
+            acumulador: Some(acumulador),
+            leidas: Vec::new(),
+            trabajo: false,
+            en_funcion: false,
+        };
+        let mut locales: HashSet<String> = HashSet::from([variable.clone()]);
+        for sentencia in antes {
+            revision.sentencia(sentencia, &mut locales, 0)?;
+        }
+        if locales.contains(acumulador) {
+            return Err(format!(
+                "'{acumulador}' se crea dentro del ciclo, así que no acumula entre vueltas"
+            ));
+        }
+        revision.expresion(valor, &locales)?;
+        if !revision.trabajo {
+            return Err(
+                "cada vuelta hace muy poco trabajo; repartirlo costaría más que hacerlo"
+                    .to_string(),
+            );
+        }
+        return Ok(Plan {
+            destino: Destino::Acumulador(acumulador.to_string()),
+            leidas: revision.leidas,
+        });
+    }
     let FormaSentencia::AsignarIndice {
         objeto,
         indice,
@@ -122,7 +172,8 @@ pub fn planear(sentencia: &Sentencia, puras: &HashSet<String>) -> Result<Plan, S
     } = &ultima.forma
     else {
         return Err(
-            "la última sentencia no guarda el resultado de la vuelta en lista[i]".to_string(),
+            "la última sentencia no guarda el resultado de la vuelta en lista[i] ni lo acumula con +=, -= o *="
+                .to_string(),
         );
     };
     let Some(escrita) = nombre_de(objeto).filter(|_| es_lista_de_numeros(&objeto.tipo)) else {
@@ -138,6 +189,7 @@ pub fn planear(sentencia: &Sentencia, puras: &HashSet<String>) -> Result<Plan, S
         puras,
         variable: Some(variable),
         escrita: Some(escrita),
+        acumulador: None,
         leidas: Vec::new(),
         trabajo: false,
         en_funcion: false,
@@ -153,9 +205,34 @@ pub fn planear(sentencia: &Sentencia, puras: &HashSet<String>) -> Result<Plan, S
         );
     }
     Ok(Plan {
-        escrita: objeto.clone(),
+        destino: Destino::Lista(objeto.clone()),
         leidas: revision.leidas,
     })
+}
+
+/// `total += valor` (o `-=`, `*=`) con un número: el nombre que acumula y el valor de la
+/// vuelta.
+pub fn acumulacion(sentencia: &Sentencia) -> Option<(&str, &Expresion)> {
+    let FormaSentencia::Asignar { nombre, valor } = &sentencia.forma else {
+        return None;
+    };
+    let FormaExpresion::Binaria {
+        operador,
+        izquierda,
+        derecha,
+    } = &valor.forma
+    else {
+        return None;
+    };
+    let operadores = [
+        crate::ast::OperadorBinario::Suma,
+        crate::ast::OperadorBinario::Resta,
+        crate::ast::OperadorBinario::Multiplicacion,
+    ];
+    (operadores.contains(operador)
+        && nombre_de(izquierda) == Some(nombre.as_str())
+        && matches!(valor.tipo, Tipo::Entero | Tipo::Decimal))
+    .then_some((nombre.as_str(), &**derecha))
 }
 
 struct Revision<'a> {
@@ -164,6 +241,8 @@ struct Revision<'a> {
     variable: Option<&'a str>,
     /// La lista que escribe la última sentencia, que el cuerpo no puede leer.
     escrita: Option<&'a str>,
+    /// La variable donde se acumula, que el cuerpo tampoco puede leer ni cambiar.
+    acumulador: Option<&'a str>,
     leidas: Vec<Expresion>,
     /// Si hay un ciclo anidado o una llamada: si no, la vuelta es demasiado corta.
     trabajo: bool,
@@ -292,6 +371,15 @@ impl Revision<'_> {
             FormaExpresion::Entero(_)
             | FormaExpresion::Decimal(_)
             | FormaExpresion::Booleano(_) => Ok(()),
+            FormaExpresion::Variable(nombre)
+            | FormaExpresion::Mover(nombre)
+            | FormaExpresion::Prestado(nombre)
+                if Some(nombre.as_str()) == self.acumulador =>
+            {
+                Err(format!(
+                    "lee '{nombre}', que el ciclo va acumulando: una vuelta dependería de la anterior"
+                ))
+            }
             FormaExpresion::Variable(nombre)
             | FormaExpresion::Mover(nombre)
             | FormaExpresion::Prestado(nombre) => {
@@ -489,6 +577,33 @@ mod pruebas {
     }
 
     const CUADRADO: &str = "función cuadrado(n: Entero) -> Entero:\n    regresa n * n\n\n";
+
+    #[test]
+    fn se_reparte_un_ciclo_que_acumula() {
+        let fuente = format!(
+            "{CUADRADO}función principal():\n    t = 0\n    para i en rango(3):\n        t += cuadrado(i)\n    imprimir(t)\n"
+        );
+        assert_eq!(explicar_fuente(&fuente), vec![Ok(())]);
+    }
+
+    #[test]
+    fn no_se_reparte_si_la_vuelta_lee_lo_acumulado() {
+        let fuente = format!(
+            "{CUADRADO}función principal():\n    t = 0\n    para i en rango(3):\n        t += cuadrado(t)\n    imprimir(t)\n"
+        );
+        assert_eq!(
+            razon(&explicar_fuente(&fuente)[0]),
+            "lee 't', que el ciclo va acumulando: una vuelta dependería de la anterior"
+        );
+    }
+
+    #[test]
+    fn no_se_reparte_si_acumula_con_una_division() {
+        let fuente = format!(
+            "{CUADRADO}función principal():\n    t = 1.0\n    para i en rango(3):\n        t /= cuadrado(i) + 1\n    imprimir(t)\n"
+        );
+        assert!(razon(&explicar_fuente(&fuente)[0]).starts_with("la última sentencia no guarda"));
+    }
 
     #[test]
     fn se_reparte_un_ciclo_que_escribe_su_elemento() {

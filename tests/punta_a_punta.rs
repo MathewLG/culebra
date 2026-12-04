@@ -82,3 +82,32 @@ fn los_errores_salen_en_español_con_la_linea_marcada() {
     assert!(error.contains("= ayuda: cierra el texto con comillas dobles"));
     std::fs::remove_dir_all(&carpeta).unwrap();
 }
+
+#[test]
+fn correr_otra_vez_usa_el_ejecutable_guardado() {
+    let carpeta = std::env::temp_dir().join(format!("culebra-cache-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&carpeta);
+    let cache = carpeta.join("cache");
+    std::fs::create_dir_all(&carpeta).unwrap();
+    let programa = carpeta.join("p.clb");
+    let correr = |texto: &str| {
+        std::fs::write(&programa, texto).unwrap();
+        let salida = culebra()
+            .arg("correr")
+            .arg(&programa)
+            .env("CULEBRA_CACHE", &cache)
+            .output()
+            .unwrap();
+        assert!(salida.status.success());
+        String::from_utf8_lossy(&salida.stdout).into_owned()
+    };
+    let entradas = || std::fs::read_dir(&cache).map(|d| d.count()).unwrap_or(0);
+    assert_eq!(correr("función principal():\n    imprimir(1)\n"), "1\n");
+    assert_eq!(entradas(), 1);
+    assert_eq!(correr("función principal():\n    imprimir(1)\n"), "1\n");
+    assert_eq!(entradas(), 1);
+    // Un programa distinto no reusa el ejecutable anterior.
+    assert_eq!(correr("función principal():\n    imprimir(2)\n"), "2\n");
+    assert_eq!(entradas(), 2);
+    let _ = std::fs::remove_dir_all(&carpeta);
+}

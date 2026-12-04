@@ -1,0 +1,23 @@
+# Textos y diccionarios: arma palabras al azar (con un generador fijo), las cuenta y une
+# las más frecuentes.
+
+función palabra(semilla: Entero) -> Texto:
+    letras = "abcdefghij"
+    resultado = ""
+    n = semilla
+    para _ en rango(3 + semilla % 4):
+        resultado = resultado + letras[n % 10]
+        n = n // 10
+    regresa resultado
+
+función principal():
+    conteo = Diccionario[Texto, Entero]()
+    x = 12345
+    para _ en rango(400_000):
+        x = (x * 1103515245 + 12345) % 2147483648
+        clave = palabra(x)
+        conteo[clave] = conteo.obtener(clave, 0) + 1
+    frecuentes = [(n, p) para p, n en conteo si n > 60]
+    frecuentes.ordenar()
+    imprimir(longitud(conteo), longitud(frecuentes))
+    imprimir(", ".unir(["{p}={n}" para n, p en frecuentes.tomar(5)]))

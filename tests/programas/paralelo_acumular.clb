@@ -1,0 +1,28 @@
+# Ciclos que acumulan en una variable de afuera: se reparten entre núcleos y se acumula en
+# orden, así que el resultado es idéntico al de la secuencia, también con Decimales y con
+# un desborde.
+
+función trabajo(i: Entero) -> Entero:
+    total = 0
+    para k en rango(50):
+        total += (i * k) % 11
+    regresa total
+
+función principal():
+    suma = 0
+    para i en rango(3_000):
+        suma += trabajo(i)
+    imprimir(suma)
+    producto = 1
+    para i en rango(1, 30):
+        producto *= trabajo(i) % 3 + 1
+    imprimir(producto)
+    decimal = 0.0
+    para i en rango(2_000):
+        decimal -= trabajo(i) / 7
+    imprimir(decimal)
+    # Se desborda a la mitad: el error sale en la misma vuelta que en secuencia.
+    grande = 9223372036854000000
+    para i en rango(5_000):
+        grande += trabajo(i) * 1_000
+    imprimir(grande)
