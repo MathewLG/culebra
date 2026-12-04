@@ -10,6 +10,7 @@ Todos los cambios que se notan al usar Culebra. El formato sigue [Keep a Changel
 - `culebra nuevo` crea un proyecto con `culebra.toml`; dentro de él, las órdenes no necesitan archivo. `[crates]` fija las versiones de los crates y `culebra.lock` guarda las exactas.
 - Métodos en estructuras: `función depositar(yo, monto: Entero):` dentro de la estructura, y `cuenta.depositar(5)`.
 - Constantes en el nivel superior: `LIMITE = 100`.
+- `docs/especificacion.md`: la especificación del lenguaje. Sus ejemplos forman la suite de compatibilidad (`tests/especificacion.rs`): se compilan, se ejecutan y se traducen a Python en cada cambio.
 - Funciones como valores: `Función[Entero, Entero]`, funciones con nombre como argumento, anónimas de varios parámetros (`(a, b) => a + b`) que capturan variables que no cambian, y llamadas a funciones guardadas en variables.
 - Tuplas: `(3, "tres")`, `Tupla[Entero, Texto]`, `regresa a, b`, `a, b = b, a`, `para n, letra en pares` y tuplas como clave de un diccionario.
 - `culebra lsp`: servidor del protocolo de lenguaje. Marca los errores mientras escribes (también los de un módulo importado, en su archivo), formatea, salta a la definición, muestra firmas y completa nombres.
