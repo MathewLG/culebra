@@ -4,6 +4,7 @@
 //! → [`generador`] → Rust. El mismo IR también se traduce a Python con [`python`].
 
 pub mod ast;
+pub mod cache;
 pub mod error;
 pub mod formateador;
 pub mod generador;

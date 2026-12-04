@@ -6,6 +6,14 @@ Todos los cambios que se notan al usar Culebra. El formato sigue [Keep a Changel
 
 ### Agregado
 
+- Caché de compilación: `culebra correr` no vuelve a llamar a rustc si el programa no cambió.
+- Los ciclos que acumulan (`total += valor`, `-=`, `*=`) se reparten entre núcleos y acumulan en orden, con el mismo resultado que en secuencia.
+- Trabajo «Rendimiento» en CI: mide `bancos/` y publica la tabla en el resumen. Nuevo `bancos/palabras.clb`.
+
+### Cambiado
+
+- Textos cortos y diccionarios más rápidos: la unión de textos cortos reserva memoria una sola vez, el índice de una letra es directo en textos ASCII, y los diccionarios usan FxHash.
+
 - Programas de varios archivos: `importar geometria` trae `geometria.clb`; sus nombres se usan con o sin el del módulo, y lo que empieza con `_` es privado. Los errores, al compilar y al ejecutar, dicen en qué archivo pasaron.
 - `culebra nuevo` crea un proyecto con `culebra.toml`; dentro de él, las órdenes no necesitan archivo. `[crates]` fija las versiones de los crates y `culebra.lock` guarda las exactas.
 - Métodos en estructuras: `función depositar(yo, monto: Entero):` dentro de la estructura, y `cuenta.depositar(5)`.

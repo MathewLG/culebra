@@ -675,9 +675,39 @@ impl Generador {
         let suma = self.expresion(Tipo::Entero, 2);
         self.linea(sangria + 2, &format!("{acumulado} += {suma}"));
         self.ambitos.pop();
-        self.linea(sangria + 1, &format!("{lista}[{variable}] = {acumulado}"));
+        // A veces la vuelta acumula en una variable de afuera en lugar de escribir su
+        // elemento: también se reparte, y se acumula en orden.
+        let total = self
+            .azar
+            .probabilidad(40)
+            .then(|| self.nombre_comun("total"));
+        match &total {
+            Some(total) => {
+                let operador = *self.azar.elegir(&["+=", "-=", "*="]);
+                self.linea(sangria + 1, &format!("{total} {operador} {acumulado}"));
+            }
+            None => self.linea(sangria + 1, &format!("{lista}[{variable}] = {acumulado}")),
+        }
         self.ambitos.pop();
         self.ciclos -= 1;
+        if let Some(total) = total {
+            // El total se crea antes del ciclo: se inserta su línea arriba del `para`.
+            let encabezado = format!(
+                "{}para {variable} en rango({vueltas}){secuencia}:\n",
+                "    ".repeat(sangria)
+            );
+            let inicio = self
+                .salida
+                .rfind(&encabezado)
+                .expect("el ciclo se acaba de escribir");
+            let valor = *self.azar.elegir(&["0", "1", "-3"]);
+            self.salida.insert_str(
+                inicio,
+                &format!("{}{total} = {valor}\n", "    ".repeat(sangria)),
+            );
+            self.linea(sangria, &format!("imprimir({total})"));
+            self.declarar(total, Tipo::Entero, false);
+        }
         self.declarar(lista, Tipo::ListaEntero, false);
     }
 

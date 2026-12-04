@@ -87,3 +87,16 @@ jobs:
         with:
           name: extension-vscode
           path: editores/vscode/culebra.vsix
+
+  rendimiento:
+    name: Rendimiento
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: cargo build --release
+      - name: Medir
+        run: python3 bancos/medir.py

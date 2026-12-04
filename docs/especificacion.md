@@ -452,7 +452,7 @@ error: la función anónima no puede usar 'n' porque esa variable cambia
 
 ## 15. Errores al ejecutar
 
-Estos errores detienen el programa con código de salida 1, un mensaje en español y la ubicación en el archivo `.clb`:
+Estos errores detienen el programa con código de salida 101, un mensaje en español y la ubicación en el archivo `.clb`:
 
 - un `Entero` que se desborda;
 - una división o un residuo entre cero;

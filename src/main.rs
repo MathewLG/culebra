@@ -190,6 +190,13 @@ fn doctor() -> ExitCode {
         Some(version) => println!("  bien   {version}"),
         None => println!("  falta  Python, para traducir a Python y probar los módulos"),
     }
+    match culebra::cache::carpeta() {
+        Some(carpeta) => println!(
+            "  caché  {} (bórrala cuando quieras; CULEBRA_SIN_CACHE=1 la apaga)",
+            carpeta.display()
+        ),
+        None => println!("  caché  apagada"),
+    }
     if falta_lo_necesario {
         println!(
             "\nInstala Rust con rustup: https://rustup.rs\nEn Windows también hacen falta las herramientas de compilación de C++ de Visual Studio."
@@ -365,6 +372,12 @@ fn construir(
         return compilar_con_cargo(&compilado, &Destino::Ejecutable(nombre), salida);
     }
     let rust = compilado.rust;
+    let clave = culebra::cache::clave(&rust);
+    if let Some(guardado) = culebra::cache::buscar(&clave)
+        && fs::copy(&guardado, &salida).is_ok()
+    {
+        return Ok(salida);
+    }
 
     let carpeta = env::temp_dir().join(format!(
         "culebra-construccion-{}-{nombre}",
@@ -401,6 +414,7 @@ fn construir(
             String::from_utf8_lossy(&resultado.stderr)
         ));
     }
+    culebra::cache::guardar(&clave, &salida);
     Ok(salida)
 }
 

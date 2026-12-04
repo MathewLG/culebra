@@ -335,7 +335,16 @@ fn culebra_booleano_a_texto(b: bool) -> &'static str {
 
 #[track_caller]
 fn culebra_unir(a: &str, b: &str) -> Rc<str> {
-    let mut unido = String::with_capacity(a.len() + b.len());
+    // Un texto corto se arma en la pila: así se reserva memoria una sola vez, para el Rc.
+    let largo = a.len() + b.len();
+    if largo <= 64 {
+        let mut espacio = [0u8; 64];
+        espacio[..a.len()].copy_from_slice(a.as_bytes());
+        espacio[a.len()..largo].copy_from_slice(b.as_bytes());
+        // Los dos pedazos son UTF-8 válido, así que la unión también.
+        return Rc::from(std::str::from_utf8(&espacio[..largo]).unwrap_or_default());
+    }
+    let mut unido = String::with_capacity(largo);
     unido.push_str(a);
     unido.push_str(b);
     Rc::from(unido)
@@ -484,7 +493,54 @@ type CulebraLista<T> = Rc<RefCell<Vec<T>>>;
 /// Un diccionario que recuerda el orden en que se agregaron las claves, como en Python.
 struct CulebraDicc<K, V> {
     pares: Vec<(K, V)>,
-    indice: HashMap<K, usize>,
+    indice: HashMap<K, usize, CulebraHash>,
+}
+
+/// El índice de los diccionarios usa el hash de rustc (FxHash) en lugar de SipHash: es
+/// varias veces más rápido con claves cortas, y aquí no hace falta resistir ataques.
+#[derive(Default, Clone, Copy)]
+struct CulebraHash;
+
+impl std::hash::BuildHasher for CulebraHash {
+    type Hasher = CulebraHasher;
+    fn build_hasher(&self) -> CulebraHasher {
+        CulebraHasher(0)
+    }
+}
+
+struct CulebraHasher(u64);
+
+impl CulebraHasher {
+    fn agregar(&mut self, palabra: u64) {
+        self.0 = (self.0.rotate_left(5) ^ palabra).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+}
+
+impl std::hash::Hasher for CulebraHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        let mut pedazos = bytes.chunks_exact(8);
+        for pedazo in &mut pedazos {
+            self.agregar(u64::from_le_bytes(pedazo.try_into().unwrap_or_default()));
+        }
+        let resto = pedazos.remainder();
+        if !resto.is_empty() {
+            let mut ultimo = [0u8; 8];
+            ultimo[..resto.len()].copy_from_slice(resto);
+            self.agregar(u64::from_le_bytes(ultimo));
+        }
+    }
+    fn write_u8(&mut self, n: u8) {
+        self.agregar(u64::from(n));
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.agregar(n);
+    }
+    fn write_usize(&mut self, n: usize) {
+        self.agregar(n as u64);
+    }
+    fn finish(&self) -> u64 {
+        self.0
+    }
 }
 
 type CulebraDiccionario<K, V> = Rc<RefCell<CulebraDicc<K, V>>>;
@@ -539,7 +595,7 @@ impl<K: CulebraMostrar, V: CulebraMostrar> CulebraMostrar for CulebraDiccionario
 
 #[track_caller]
 fn culebra_diccionario<K: Eq + Hash + Clone, V>(pares: Vec<(K, V)>) -> CulebraDiccionario<K, V> {
-    let mut diccionario = CulebraDicc { pares: Vec::new(), indice: HashMap::new() };
+    let mut diccionario = CulebraDicc { pares: Vec::new(), indice: HashMap::default() };
     for (clave, valor) in pares {
         diccionario.poner(clave, valor);
     }
@@ -1402,9 +1458,14 @@ fn culebra_leer<T, R>(objeto: &Rc<RefCell<T>>, leer: impl FnOnce(&T) -> R) -> R 
 
 #[track_caller]
 fn culebra_letra(texto: &str, indice: i64) -> Rc<str> {
+    if texto.is_ascii() {
+        let posicion = culebra_posicion(indice, texto.len(), "del texto", "letra");
+        return Rc::from(&texto[posicion..posicion + 1]);
+    }
     let largo = texto.chars().count();
     let posicion = culebra_posicion(indice, largo, "del texto", "letra");
-    texto.chars().nth(posicion).map(|c| Rc::from(c.to_string())).unwrap_or_else(|| Rc::from(""))
+    let mut espacio = [0u8; 4];
+    texto.chars().nth(posicion).map(|c| Rc::from(&*c.encode_utf8(&mut espacio))).unwrap_or_else(|| Rc::from(""))
 }
 
 #[track_caller]
@@ -2281,9 +2342,20 @@ impl Generador {
             format!("culebra_fin_{n}"),
             format!("culebra_hilos_{n}"),
         );
-        let escrita = prestado(&plan.escrita);
-        let Tipo::Lista(elemento) = &plan.escrita.tipo else {
-            unreachable!("el plan siempre escribe en una lista");
+        let (ultima, antes) = cuerpo.split_last().expect("el plan exige un cuerpo");
+        // El valor de cada vuelta, y dónde se escribe o se acumula.
+        let (valor, escrita) = match &plan.destino {
+            crate::paralelo::Destino::Lista(lista) => {
+                let FormaSentencia::AsignarIndice { valor, .. } = &ultima.forma else {
+                    unreachable!("el plan exige que la última sentencia sea lista[i] = valor");
+                };
+                (valor, Some(prestado(lista)))
+            }
+            crate::paralelo::Destino::Acumulador(_) => {
+                let (_, valor) = crate::paralelo::acumulacion(ultima)
+                    .expect("el plan exige que la última sentencia acumule");
+                (valor, None)
+            }
         };
         let dentro = nivel + 1;
         self.linea(nivel, "{");
@@ -2301,14 +2373,19 @@ impl Generador {
         );
         // Si algún índice cae fuera de la lista, en secuencia sale el error en su vuelta; no
         // tiene caso calcular antes todas las demás.
-        let mut condicion =
-            format!("{hilos_v} > 1 && {inicio_v} >= 0 && {fin_v} <= culebra_largo(&{escrita})");
-        for lista in &plan.leidas {
+        let mut condicion = format!("{hilos_v} > 1");
+        if let Some(escrita) = &escrita {
             let _ = write!(
                 condicion,
-                " && !Rc::ptr_eq(&{escrita}, &{})",
-                prestado(lista)
+                " && {inicio_v} >= 0 && {fin_v} <= culebra_largo(&{escrita})"
             );
+            for lista in &plan.leidas {
+                let _ = write!(
+                    condicion,
+                    " && !Rc::ptr_eq(&{escrita}, &{})",
+                    prestado(lista)
+                );
+            }
         }
         self.linea(dentro, &format!("if {condicion} {{"));
         let adentro = dentro + 1;
@@ -2323,16 +2400,12 @@ impl Generador {
                 &format!("let culebra_vista_{k}: &[_] = &culebra_lectura_{k};"),
             );
         }
-        let (ultima, antes) = cuerpo.split_last().expect("el plan exige un cuerpo");
-        let FormaSentencia::AsignarIndice { valor, .. } = &ultima.forma else {
-            unreachable!("el plan exige que la última sentencia sea lista[i] = valor");
-        };
         self.linea(
             adentro,
             &format!(
                 "let (culebra_valores, culebra_error) = culebra_repartir({inicio_v}, {fin_v}, {hilos_v}, |{}: i64| -> {} {{",
                 variable(nombre),
-                tipo_rust(elemento)
+                tipo_rust(&valor.tipo)
             ),
         );
         VISTAS.with(|v| *v.borrow_mut() = crate::paralelo::vistas(plan));
@@ -2343,14 +2416,39 @@ impl Generador {
         self.en_paralelo = false;
         VISTAS.with(|v| v.borrow_mut().clear());
         self.linea(adentro, "});");
-        // Los resultados se escriben en orden: si una vuelta falló, primero quedan escritas
-        // las anteriores y luego sale su error, como en secuencia.
-        self.linea(
-            adentro,
-            &format!(
-                "for (culebra_k, culebra_valor) in culebra_valores.into_iter().enumerate() {{ culebra_poner(&{escrita}, {inicio_v} + culebra_k as i64, culebra_valor); }}"
+        // Los resultados se escriben, o se acumulan, en orden: si una vuelta falló, primero
+        // quedan las anteriores y luego sale su error, como en secuencia.
+        match &escrita {
+            Some(escrita) => self.linea(
+                adentro,
+                &format!(
+                    "for (culebra_k, culebra_valor) in culebra_valores.into_iter().enumerate() {{ culebra_poner(&{escrita}, {inicio_v} + culebra_k as i64, culebra_valor); }}"
+                ),
             ),
-        );
+            None => {
+                let FormaSentencia::Asignar { nombre, valor: suma } = &ultima.forma else {
+                    unreachable!("el plan exige que la última sentencia acumule");
+                };
+                // La misma operación de la última sentencia, con el valor de cada vuelta.
+                let mut acumular = suma.clone();
+                if let FormaExpresion::Binaria { derecha, .. } = &mut acumular.forma {
+                    **derecha = Expresion {
+                        tipo: derecha.tipo.clone(),
+                        forma: FormaExpresion::Variable("valor·vuelta".to_string()),
+                    };
+                }
+                let (archivo, linea) = ubicar(ultima.linea, &self.archivos, &self.archivo);
+                self.linea(adentro, &format!("// {archivo}:{linea}"));
+                self.linea(
+                    adentro,
+                    &format!(
+                        "for valor·vuelta in culebra_valores {{ {} = {}; }}",
+                        variable(nombre),
+                        expresion_rust(&acumular)
+                    ),
+                );
+            }
+        }
         self.linea(
             adentro,
             "if let Some((culebra_mensaje, culebra_linea)) = culebra_error { culebra_falla_en(&culebra_mensaje, culebra_linea); }",

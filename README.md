@@ -128,10 +128,15 @@ El mismo programa en Culebra y en Python, con la misma salida, medido con [`banc
 | [spectral-norm](bancos/spectral_norm.clb) (n = 1000) | 0.049 s | 4.48 s | 0.062 s | 90 veces más rápido |
 | [n-body](bancos/nbody.clb) (200,000 pasos) | 0.044 s | 0.64 s | | 14 veces más rápido |
 | [conteo de palabras](tests/programas/conteo_de_palabras.clb) (27 MB) | 0.57 s | 0.73 s | | 1.3 veces más rápido |
+| [palabras al azar](bancos/palabras.clb) (400,000 palabras) | 0.13 s | 0.22 s | | 1.7 veces más rápido |
 
-Medido en una máquina de 2 núcleos. En spectral-norm, Culebra reparte solo los dos ciclos que multiplican la matriz; con un solo hilo (`CULEBRA_HILOS=1`) tarda 0.068 s. El Rust a mano de la tabla es el de un solo hilo, así que esa comparación favorece a Culebra. n-body no se reparte: cada paso depende del anterior.
+Medido en una máquina de 2 núcleos. Cada cambio que llega a GitHub vuelve a medir los programas de `bancos/` en el trabajo «Rendimiento» de CI, y deja la tabla en su resumen. En spectral-norm, Culebra reparte solo los dos ciclos que multiplican la matriz; con un solo hilo (`CULEBRA_HILOS=1`) tarda 0.068 s. El Rust a mano de la tabla es el de un solo hilo, así que esa comparación favorece a Culebra. n-body no se reparte: cada paso depende del anterior.
 
-En cálculo numérico, Culebra ya cumple la meta del proyecto: al menos 20 veces más rápido que Python y a menos del doble de Rust escrito a mano. Donde abundan los textos y diccionarios, todavía paga el costo de compartir cada valor con `Rc`. Bajar ese costo es el trabajo de la fase 4.
+En cálculo numérico, Culebra ya cumple la meta del proyecto: al menos 20 veces más rápido que Python y a menos del doble de Rust escrito a mano. Donde abundan los textos y diccionarios, la ventaja es menor. Cada texto nuevo pide memoria, como en Python, aunque los textos cortos se arman con una sola reserva. Los diccionarios usan FxHash en lugar del hash resistente a ataques de Rust.
+
+**Ciclos que acumulan.** Un `para` que termina con `total += valor` (o `-=`, `*=`) también se reparte entre núcleos. Cada hilo calcula los valores de sus vueltas y el hilo principal los acumula en orden. Por eso el resultado es idéntico al de la secuencia, también con `Decimal` (que no se puede reordenar sin cambiar los últimos dígitos) y con un desborde de `Entero`, que sale en la misma vuelta.
+
+**Caché de compilación.** `culebra correr` guarda el ejecutable de cada programa. Si el programa no cambió, la siguiente vez no llama a rustc: en el conteo de palabras, la segunda corrida tarda 7 ms en lugar de 0.6 s. `culebra doctor` dice dónde está el caché; `CULEBRA_SIN_CACHE=1` lo apaga.
 
 **La métrica del proyecto** es qué parte de las lecturas de valores compartidos (textos, listas, estructuras) todavía copia un `Rc`. El análisis de propiedad mueve el valor en su última lectura y lo presta donde solo se lee, también entre funciones: un parámetro que la función solo lee o modifica por dentro (`p.x += 1`, `lista[i] = v`) se recibe como `&T`, y la lista que recorre un `para` se presta durante todo el ciclo. En todos los programas de prueba, **2.5%** de las lecturas se cuentan con `Rc`: de 394 lecturas, 25 se mueven, 359 se prestan y 10 se cuentan. La meta era bajar de 5%. Las que quedan son, sobre todo, alias que Python también comparte (`b = a`) y valores que se guardan dentro de otro. `culebra estadisticas programa.clb` da la cifra para un programa.
 
