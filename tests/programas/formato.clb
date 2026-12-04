@@ -1,0 +1,12 @@
+# Formato de números y textos, como format() de Python.
+
+función principal():
+    pi = 3.14159265
+    n = 1234567
+    imprimir("{pi:.2f}|{pi:8.3f}|{pi:<8.1f}|{pi:^9.2f}|{pi:+.1f}")
+    imprimir("{n:,}|{n:_}|{n:>12,}|{n:012d}|{-42:05d}|{n:.2e}")
+    imprimir("{0.256:.1%}|{-0.5:.0%}|{1234.5:,.2f}|{2.5:.0f}|{3:.2f}")
+    t = "hola"
+    lista = [1, 2]
+    imprimir("{t:>8}|{t:*<8}|{t:^9}|{verdadero:>10}|{lista:>8}|{t:s}")
+    imprimir("{pi:10}|{-0.0:.1f}|{1e16:>8}|{7:+d}|{7: d}")

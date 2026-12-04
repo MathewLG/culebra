@@ -1,0 +1,3 @@
+función principal():
+    nombre = "Ana"
+    imprimir("hola {nombre:.2f}")

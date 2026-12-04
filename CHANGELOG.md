@@ -4,6 +4,12 @@ Todos los cambios que se notan al usar Culebra. El formato sigue [Keep a Changel
 
 ## Sin publicar
 
+### Agregado
+
+- Funciones integradas `max`, `min`, `abs`, `suma`, `redondear` y `ordenado`. Una función del programa con el mismo nombre gana.
+- Formato en los textos como en Python: `{x:.2f}`, `{n:,}`, `{p:.1%}`, `{t:>10}`, `{n:05d}`, `{x:.3e}`. El compilador revisa el formato y su tipo.
+- Módulos `es::mate`, `es::tiempo` y `es::azar`. Con la misma semilla, `es::azar` da los mismos números que `random` de Python.
+
 ## [0.2.0] - 2026-12-04
 
 ### Agregado

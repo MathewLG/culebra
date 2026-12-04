@@ -1,0 +1,6 @@
+error: el módulo mate no tiene la función 'raices'
+ --> tests/errores/funcion_de_mate_inexistente.clb:4:19
+  |
+4 |     imprimir(mate.raices(4))
+  |                   ^
+  = ayuda: sus funciones son: raíz, piso, techo, seno, coseno, tangente, exp, log, log10, y las constantes PI y E

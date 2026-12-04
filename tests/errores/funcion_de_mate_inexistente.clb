@@ -1,0 +1,4 @@
+usar es::mate
+
+función principal():
+    imprimir(mate.raices(4))

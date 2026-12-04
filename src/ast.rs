@@ -312,6 +312,8 @@ impl Expresion {
 pub enum ParteTexto {
     Literal(String),
     Expresion(Expresion),
+    /// `{x:.2f}`: una expresión con formato, como en Python. La posición es la del formato.
+    Formateada(Expresion, String, Posicion),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

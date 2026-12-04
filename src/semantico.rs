@@ -89,13 +89,16 @@ fn revisar_con(programa: &ast::Programa, exige_principal: bool) -> Result<ir::Pr
                 let modulo = match ruta.as_str() {
                     "es::archivo" => "archivo",
                     "es::sistema" => "sistema",
+                    "es::mate" => "mate",
+                    "es::tiempo" => "tiempo",
+                    "es::azar" => "azar",
                     _ => {
                         return Err(Error::nuevo(
                             format!("no existe el módulo {ruta}"),
                             uso.posicion,
                         )
                         .con_ayuda(
-                            "los módulos son es::archivo, es::sistema y los crates de Rust, como usar rust::strsim",
+                            "los módulos son es::archivo, es::sistema, es::mate, es::tiempo, es::azar y los crates de Rust, como usar rust::strsim",
                         ));
                     }
                 };
@@ -1261,6 +1264,23 @@ impl Revisor<'_> {
                         ast::ParteTexto::Expresion(dentro) => {
                             self.valor(dentro).map(Parte::Expresion)
                         }
+                        ast::ParteTexto::Formateada(dentro, formato, lugar) => {
+                            let valor = self.valor(dentro)?;
+                            validar_formato(formato, &valor.tipo).map_err(|(mensaje, ayuda)| {
+                                Error::nuevo(mensaje, *lugar).con_ayuda(ayuda)
+                            })?;
+                            let formato = ir::Expresion {
+                                tipo: Tipo::Texto,
+                                forma: FormaExpresion::Texto(vec![Parte::Literal(formato.clone())]),
+                            };
+                            Ok(Parte::Expresion(ir::Expresion {
+                                tipo: Tipo::Texto,
+                                forma: FormaExpresion::Biblioteca {
+                                    funcion: "formatear".to_string(),
+                                    argumentos: vec![valor, formato],
+                                },
+                            }))
+                        }
                     })
                     .collect::<Result<_, Error>>()?;
                 (Tipo::Texto, FormaExpresion::Texto(partes))
@@ -1291,6 +1311,20 @@ impl Revisor<'_> {
             } => {
                 if let Some(enumeracion) = self.enumeracion_nombrada(objeto) {
                     return self.variante(&enumeracion, nombre, None, *posicion);
+                }
+                if let ast::Expresion::Variable { nombre: modulo, .. } = &**objeto
+                    && modulo == "mate"
+                    && self.modulos.contains("mate")
+                    && self.buscar(modulo).is_none()
+                    && matches!(nombre.as_str(), "PI" | "E")
+                {
+                    return Ok(ir::Expresion {
+                        tipo: Tipo::Decimal,
+                        forma: FormaExpresion::Biblioteca {
+                            funcion: format!("mate_{}", nombre.to_lowercase()),
+                            argumentos: Vec::new(),
+                        },
+                    });
                 }
                 let objeto = self.valor(objeto)?;
                 let tipo = self.tipo_de_campo(&objeto.tipo, nombre, *posicion)?;
@@ -1596,6 +1630,10 @@ impl Revisor<'_> {
                 });
             }
             let Some(firma) = self.firmas.get(nombre) else {
+                // Una función del programa con el mismo nombre gana, como en Python.
+                if let Some(integrada) = self.integrada(nombre, argumentos, posicion)? {
+                    return Ok(integrada);
+                }
                 return Err(self.funcion_desconocida(nombre, posicion));
             };
             let valores = self.ordenar_argumentos(
@@ -2005,6 +2043,13 @@ impl Revisor<'_> {
             });
         }
         if let ast::Expresion::Variable { nombre: modulo, .. } = objeto
+            && matches!(modulo.as_str(), "mate" | "tiempo" | "azar")
+            && self.modulos.contains(modulo)
+            && self.buscar(modulo).is_none()
+        {
+            return self.funcion_de_modulo(modulo, nombre, argumentos, posicion);
+        }
+        if let ast::Expresion::Variable { nombre: modulo, .. } = objeto
             && modulo == "sistema"
             && self.modulos.contains(modulo)
             && self.buscar(modulo).is_none()
@@ -2262,6 +2307,217 @@ impl Revisor<'_> {
                 descendente: Box::new(descendente),
             },
         })
+    }
+
+    /// Las funciones integradas de la biblioteca estándar que no son palabras reservadas: un
+    /// programa puede definir una función con el mismo nombre, y entonces gana la suya.
+    fn integrada(
+        &mut self,
+        nombre: &str,
+        argumentos: &[ast::Argumento],
+        posicion: Posicion,
+    ) -> Result<Option<ir::Expresion>, Error> {
+        if !matches!(
+            nombre,
+            "max" | "min" | "abs" | "suma" | "redondear" | "ordenado"
+        ) {
+            return Ok(None);
+        }
+        let escritos = sin_nombres(nombre, argumentos)?;
+        let mut valores = Vec::new();
+        for argumento in &escritos {
+            valores.push(self.valor(argumento)?);
+        }
+        let ordenable = |tipo: &Tipo| matches!(tipo, Tipo::Entero | Tipo::Decimal | Tipo::Texto);
+        let llamada = |funcion: &str, tipo: Tipo, argumentos: Vec<ir::Expresion>| {
+            Ok(Some(ir::Expresion {
+                tipo,
+                forma: FormaExpresion::Biblioteca {
+                    funcion: funcion.to_string(),
+                    argumentos,
+                },
+            }))
+        };
+        let cantidad = valores.len();
+        match (nombre, cantidad) {
+            ("max" | "min", 0) => Err(Error::nuevo(
+                format!("{nombre} necesita una lista o al menos dos valores"),
+                posicion,
+            )),
+            ("max" | "min", 1) => {
+                let lista = valores.remove(0);
+                match &lista.tipo {
+                    Tipo::Lista(elemento) if ordenable(elemento) => {
+                        let elemento = (**elemento).clone();
+                        let funcion = if nombre == "max" { "maximo" } else { "minimo" };
+                        llamada(funcion, elemento, vec![lista])
+                    }
+                    otro => Err(Error::nuevo(
+                        format!(
+                            "{nombre} con un solo argumento recibe una lista de números o textos, no {}",
+                            otro.nombre()
+                        ),
+                        posicion,
+                    )),
+                }
+            }
+            ("max" | "min", _) => {
+                let tipo = valores[0].tipo.clone();
+                if !ordenable(&tipo) || valores.iter().any(|v| v.tipo != tipo) {
+                    return Err(Error::nuevo(
+                        format!(
+                            "los valores de {nombre} deben ser del mismo tipo: números o textos"
+                        ),
+                        posicion,
+                    )
+                    .con_ayuda(
+                        "para mezclar Enteros y Decimales, convierte los Enteros con decimal(x)",
+                    ));
+                }
+                let lista = ir::Expresion {
+                    tipo: Tipo::Lista(Box::new(tipo.clone())),
+                    forma: FormaExpresion::Lista(valores),
+                };
+                let funcion = if nombre == "max" { "maximo" } else { "minimo" };
+                llamada(funcion, tipo, vec![lista])
+            }
+            ("abs", 1) => match valores[0].tipo {
+                Tipo::Entero => llamada("abs_entero", Tipo::Entero, valores),
+                Tipo::Decimal => llamada("abs_decimal", Tipo::Decimal, valores),
+                ref otro => Err(Error::nuevo(
+                    format!("abs recibe un número, no {}", otro.nombre()),
+                    posicion,
+                )),
+            },
+            ("suma", 1) => match &valores[0].tipo {
+                Tipo::Lista(elemento) if **elemento == Tipo::Entero => {
+                    llamada("suma_enteros", Tipo::Entero, valores)
+                }
+                Tipo::Lista(elemento) if **elemento == Tipo::Decimal => {
+                    llamada("suma_decimales", Tipo::Decimal, valores)
+                }
+                otro => Err(Error::nuevo(
+                    format!("suma recibe una lista de números, no {}", otro.nombre()),
+                    posicion,
+                )),
+            },
+            ("redondear", 1) => match valores[0].tipo {
+                Tipo::Entero => Ok(Some(valores.remove(0))),
+                Tipo::Decimal => llamada("redondear", Tipo::Entero, valores),
+                ref otro => Err(Error::nuevo(
+                    format!("redondear recibe un número, no {}", otro.nombre()),
+                    posicion,
+                )),
+            },
+            ("redondear", 2) => {
+                if valores[0].tipo != Tipo::Decimal || valores[1].tipo != Tipo::Entero {
+                    return Err(Error::nuevo(
+                        "redondear con dígitos recibe un Decimal y un Entero: redondear(x, 2)",
+                        posicion,
+                    ));
+                }
+                llamada("redondear_a", Tipo::Decimal, valores)
+            }
+            ("ordenado", 1) => match &valores[0].tipo {
+                Tipo::Lista(elemento)
+                    if matches!(
+                        **elemento,
+                        Tipo::Entero | Tipo::Decimal | Tipo::Texto | Tipo::Booleano
+                    ) =>
+                {
+                    let tipo = valores[0].tipo.clone();
+                    llamada("ordenado", tipo, valores)
+                }
+                otro => Err(Error::nuevo(
+                    format!(
+                        "ordenado recibe una lista de números, textos o Booleanos, no {}",
+                        otro.nombre()
+                    ),
+                    posicion,
+                )),
+            },
+            _ => Err(Error::nuevo(
+                format!("{nombre} no recibe {cantidad} argumentos"),
+                posicion,
+            )),
+        }
+    }
+
+    /// Una función de `es::mate`, `es::tiempo` o `es::azar`.
+    fn funcion_de_modulo(
+        &mut self,
+        modulo: &str,
+        nombre: &str,
+        argumentos: &[ast::Argumento],
+        posicion: Posicion,
+    ) -> Result<ir::Expresion, Error> {
+        let canonico = sin_acentos(nombre);
+        let decimal = Tipo::Decimal;
+        let entero = Tipo::Entero;
+        let visible = format!("{modulo}.{nombre}");
+        let interno = format!("{modulo}_{canonico}");
+        // Las de azar que reciben una lista son genéricas: su tipo sale del argumento.
+        if modulo == "azar" && matches!(canonico.as_str(), "elegir" | "barajar") {
+            let escritos = sin_nombres(&visible, argumentos)?;
+            let [lista] = escritos.as_slice() else {
+                return Err(Error::nuevo(
+                    format!("{visible} recibe 1 argumento y le diste {}", escritos.len()),
+                    posicion,
+                ));
+            };
+            let lista = self.valor(lista)?;
+            let Tipo::Lista(elemento) = &lista.tipo else {
+                return Err(Error::nuevo(
+                    format!("{visible} recibe una lista, no {}", lista.tipo.nombre()),
+                    posicion,
+                ));
+            };
+            let tipo = if canonico == "elegir" {
+                (**elemento).clone()
+            } else {
+                Tipo::Nada
+            };
+            return Ok(ir::Expresion {
+                tipo,
+                forma: FormaExpresion::Biblioteca {
+                    funcion: interno,
+                    argumentos: vec![lista],
+                },
+            });
+        }
+        let (parametros, retorno): (Vec<Tipo>, Tipo) = match (modulo, canonico.as_str()) {
+            ("mate", "raiz" | "seno" | "coseno" | "tangente" | "exp" | "log" | "log10") => {
+                (vec![decimal.clone()], decimal)
+            }
+            ("mate", "piso" | "techo") => (vec![decimal], entero),
+            ("tiempo", "ahora" | "reloj") => (vec![], decimal),
+            ("tiempo", "dormir") => (vec![decimal], Tipo::Nada),
+            ("azar", "semilla") => (vec![entero], Tipo::Nada),
+            ("azar", "entero") => (vec![entero.clone(), entero.clone()], entero),
+            ("azar", "decimal") => (vec![], decimal),
+            _ => {
+                let funciones = match modulo {
+                    "mate" => {
+                        "raíz, piso, techo, seno, coseno, tangente, exp, log, log10, y las constantes PI y E"
+                    }
+                    "tiempo" => "ahora, reloj, dormir",
+                    _ => "semilla, entero, decimal, elegir, barajar",
+                };
+                return Err(Error::nuevo(
+                    format!("el módulo {modulo} no tiene la función '{nombre}'"),
+                    posicion,
+                )
+                .con_ayuda(format!("sus funciones son: {funciones}")));
+            }
+        };
+        self.biblioteca(
+            &interno,
+            &visible,
+            argumentos,
+            &parametros,
+            retorno,
+            posicion,
+        )
     }
 
     /// Una llamada a la biblioteca estándar con una firma fija. `visible` es como se escribe
@@ -2756,6 +3012,88 @@ fn firmas_externas(
         }
     }
     Ok(firmas)
+}
+
+/// Revisa un formato de texto (`{x:.2f}`): el subconjunto del de Python
+/// `[[relleno]alineación][signo][0][ancho][,|_][.precisión][tipo]`, con los tipos d, f, e, %
+/// y s. Devuelve el mensaje y la ayuda si no es válido para el tipo del valor.
+fn validar_formato(formato: &str, tipo: &Tipo) -> Result<(), (String, String)> {
+    let caracteres: Vec<char> = formato.chars().collect();
+    let mut i = 0;
+    let es_alineacion = |c: char| matches!(c, '<' | '>' | '^');
+    if caracteres.len() >= 2 && es_alineacion(caracteres[1]) {
+        i = 2;
+    } else if caracteres.first().is_some_and(|c| es_alineacion(*c)) {
+        i = 1;
+    }
+    let mut signo = false;
+    if caracteres
+        .get(i)
+        .is_some_and(|c| matches!(c, '+' | '-' | ' '))
+    {
+        signo = true;
+        i += 1;
+    }
+    let mut cero = false;
+    if caracteres.get(i) == Some(&'0') {
+        cero = true;
+        i += 1;
+    }
+    while caracteres.get(i).is_some_and(char::is_ascii_digit) {
+        i += 1;
+    }
+    let mut agrupar = false;
+    if caracteres.get(i).is_some_and(|c| matches!(c, ',' | '_')) {
+        agrupar = true;
+        i += 1;
+    }
+    let mut precision = false;
+    if caracteres.get(i) == Some(&'.') {
+        i += 1;
+        let inicio = i;
+        while caracteres.get(i).is_some_and(char::is_ascii_digit) {
+            i += 1;
+        }
+        if i == inicio {
+            return Err((
+                format!("al formato '{formato}' le falta el número después del punto"),
+                "por ejemplo {x:.2f} para dos decimales".to_string(),
+            ));
+        }
+        precision = true;
+    }
+    let tipo_formato = caracteres.get(i).copied();
+    if tipo_formato.is_some() {
+        i += 1;
+    }
+    let ayuda_general = "el formato es como en Python: {x:.2f}, {x:>8}, {n:,}, {p:.1%}".to_string();
+    if i != caracteres.len() || tipo_formato.is_some_and(|t| !"dfe%s".contains(t)) {
+        return Err((format!("no entiendo el formato '{formato}'"), ayuda_general));
+    }
+    let numero = matches!(tipo, Tipo::Entero | Tipo::Decimal);
+    let problema = match (tipo_formato, tipo) {
+        (Some('d'), Tipo::Entero) => None,
+        (Some('d'), _) => Some("el formato d es para Enteros"),
+        (Some('f' | 'e' | '%'), _) if numero => None,
+        (Some('f' | 'e' | '%'), _) => Some("los formatos f, e y % son para números"),
+        (Some('s'), Tipo::Texto) => None,
+        (Some('s'), _) => Some("el formato s es para Textos"),
+        (None, _) if precision => Some("con precisión hace falta el tipo: .2f para dos decimales"),
+        (None, _) if !numero && (signo || cero || agrupar) => {
+            Some("el signo, el 0 y los separadores son para números")
+        }
+        _ => None,
+    };
+    match problema {
+        Some(problema) => Err((
+            format!(
+                "el formato '{formato}' no sirve para un {}: {problema}",
+                tipo.nombre()
+            ),
+            ayuda_general,
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Convierte un valor al tipo esperado cuando la conversión es segura (de `Entero` a

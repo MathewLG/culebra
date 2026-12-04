@@ -1,0 +1,3 @@
+función principal():
+    precio = 3.5
+    imprimir("cuesta {precio:.2}")

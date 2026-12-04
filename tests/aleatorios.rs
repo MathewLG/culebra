@@ -637,7 +637,19 @@ impl Generador {
             }
         }
         match tipo {
-            Tipo::Entero => match self.azar.hasta(12) {
+            Tipo::Entero => match self.azar.hasta(14) {
+                12 => match self.azar.hasta(4) {
+                    0 => format!("abs({})", self.expresion(Tipo::Entero, p)),
+                    1 => {
+                        let funcion = *self.azar.elegir(&["max", "min"]);
+                        let a = self.expresion(Tipo::Entero, p);
+                        let b = self.expresion(Tipo::Entero, p);
+                        format!("{funcion}({a}, {b})")
+                    }
+                    2 => format!("suma({})", self.expresion(Tipo::ListaEntero, p)),
+                    _ => format!("max({})", self.expresion(Tipo::ListaEntero, p)),
+                },
+                13 => format!("redondear({})", self.expresion(Tipo::Decimal, p)),
                 0 => format!("(-{})", self.expresion(Tipo::Entero, p)),
                 1 => format!("entero({})", self.expresion(Tipo::Decimal, p)),
                 2 => format!("longitud({})", self.expresion(Tipo::Texto, p)),
@@ -961,7 +973,21 @@ impl Generador {
                 } else {
                     self.azar.elegir(&variables).clone()
                 };
-            let _ = write!(texto, "{{{dentro}}}");
+            // A veces con formato, como en Python.
+            let formato = match tipo {
+                Tipo::Entero if self.azar.probabilidad(40) => *self
+                    .azar
+                    .elegir(&[":,", ":>8", ":05d", ":+d", ":.2f", ":^7,", ":.1%"]),
+                Tipo::Decimal if self.azar.probabilidad(40) => *self
+                    .azar
+                    .elegir(&[":.2f", ":10.3f", ":,.1f", ":.3e", ":.0%", ":<9", ":+.4f"]),
+                Tipo::Texto if self.azar.probabilidad(30) => {
+                    *self.azar.elegir(&[":>6", ":*^9", ":s"])
+                }
+                _ => "",
+            };
+            let formato = if dentro.ends_with("+ 1") { "" } else { formato };
+            let _ = write!(texto, "{{{dentro}{formato}}}");
         }
         texto.push('"');
         texto

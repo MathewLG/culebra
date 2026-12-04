@@ -671,6 +671,502 @@ fn culebra_archivo_leer(ruta: &str) -> Rc<str> {
     }
 }
 
+// ---- Formato de textos: {x:.2f}, como format() de Python ----
+
+enum CulebraValorFormato {
+    Entero(i64),
+    Decimal(f64),
+    Otro(String),
+}
+
+trait CulebraFormato {
+    fn valor_formato(self) -> CulebraValorFormato;
+}
+
+impl CulebraFormato for i64 {
+    fn valor_formato(self) -> CulebraValorFormato {
+        CulebraValorFormato::Entero(self)
+    }
+}
+
+impl CulebraFormato for f64 {
+    fn valor_formato(self) -> CulebraValorFormato {
+        CulebraValorFormato::Decimal(self)
+    }
+}
+
+impl CulebraFormato for bool {
+    fn valor_formato(self) -> CulebraValorFormato {
+        CulebraValorFormato::Otro(culebra_booleano_a_texto(self).to_string())
+    }
+}
+
+impl<T: CulebraMostrar + ?Sized> CulebraFormato for &T {
+    fn valor_formato(self) -> CulebraValorFormato {
+        CulebraValorFormato::Otro(self.mostrar())
+    }
+}
+
+/// Separa los dígitos enteros de a tres con `separador`.
+fn culebra_agrupar(digitos: &str, separador: char) -> String {
+    let (entera, resto) = match digitos.find(|c: char| !c.is_ascii_digit()) {
+        Some(i) => digitos.split_at(i),
+        None => (digitos, ""),
+    };
+    let mut agrupado = String::new();
+    for (i, c) in entera.chars().enumerate() {
+        if i > 0 && (entera.len() - i) % 3 == 0 {
+            agrupado.push(separador);
+        }
+        agrupado.push(c);
+    }
+    agrupado.push_str(resto);
+    agrupado
+}
+
+/// `format(valor, formato)` de Python, para el subconjunto que el compilador ya revisó.
+fn culebra_formatear<V: CulebraFormato>(valor: V, formato: &str) -> Rc<str> {
+    let c: Vec<char> = formato.chars().collect();
+    let mut i = 0;
+    let mut relleno = ' ';
+    let mut alineacion = None;
+    if c.len() >= 2 && matches!(c[1], '<' | '>' | '^') {
+        relleno = c[0];
+        alineacion = Some(c[1]);
+        i = 2;
+    } else if c.first().is_some_and(|x| matches!(x, '<' | '>' | '^')) {
+        alineacion = Some(c[0]);
+        i = 1;
+    }
+    let mut signo = '-';
+    if c.get(i).is_some_and(|x| matches!(x, '+' | '-' | ' ')) {
+        signo = c[i];
+        i += 1;
+    }
+    let mut cero = false;
+    if c.get(i) == Some(&'0') {
+        cero = true;
+        i += 1;
+    }
+    let mut ancho = 0usize;
+    while let Some(d) = c.get(i).and_then(|x| x.to_digit(10)) {
+        ancho = ancho * 10 + d as usize;
+        i += 1;
+    }
+    let mut separador = None;
+    if c.get(i).is_some_and(|x| matches!(x, ',' | '_')) {
+        separador = Some(c[i]);
+        i += 1;
+    }
+    let mut precision = None;
+    if c.get(i) == Some(&'.') {
+        i += 1;
+        let mut p = 0usize;
+        while let Some(d) = c.get(i).and_then(|x| x.to_digit(10)) {
+            p = p * 10 + d as usize;
+            i += 1;
+        }
+        precision = Some(p);
+    }
+    let tipo = c.get(i).copied();
+
+    let (negativo, cuerpo, es_numero) = match valor.valor_formato() {
+        CulebraValorFormato::Otro(texto) => (false, texto, false),
+        CulebraValorFormato::Entero(n) if matches!(tipo, None | Some('d')) => {
+            (n < 0, n.unsigned_abs().to_string(), true)
+        }
+        CulebraValorFormato::Entero(n) => {
+            let x = n as f64;
+            (x < 0.0, culebra_cuerpo_decimal(x.abs(), tipo, precision), true)
+        }
+        CulebraValorFormato::Decimal(x) => (
+            x.is_sign_negative() && !x.is_nan(),
+            culebra_cuerpo_decimal(x.abs(), tipo, precision),
+            true,
+        ),
+    };
+    let cuerpo = match separador {
+        Some(s) if es_numero && cuerpo.starts_with(|c: char| c.is_ascii_digit()) => {
+            culebra_agrupar(&cuerpo, s)
+        }
+        _ => cuerpo,
+    };
+    let prefijo = match (negativo, signo) {
+        (true, _) => "-",
+        (false, '+') if es_numero => "+",
+        (false, ' ') if es_numero => " ",
+        _ => "",
+    };
+    let largo = prefijo.chars().count() + cuerpo.chars().count();
+    let falta = ancho.saturating_sub(largo);
+    let texto = if falta == 0 {
+        format!("{prefijo}{cuerpo}")
+    } else if cero && alineacion.is_none() && es_numero {
+        format!("{prefijo}{}{cuerpo}", "0".repeat(falta))
+    } else {
+        let lleno = |n: usize| relleno.to_string().repeat(n);
+        match alineacion.unwrap_or(if es_numero { '>' } else { '<' }) {
+            '<' => format!("{prefijo}{cuerpo}{}", lleno(falta)),
+            '^' => format!("{}{prefijo}{cuerpo}{}", lleno(falta / 2), lleno(falta - falta / 2)),
+            _ => format!("{}{prefijo}{cuerpo}", lleno(falta)),
+        }
+    };
+    Rc::from(texto)
+}
+
+/// Los dígitos de un Decimal sin signo para los tipos f, e, % o ninguno.
+fn culebra_cuerpo_decimal(x: f64, tipo: Option<char>, precision: Option<usize>) -> String {
+    if x.is_nan() {
+        return if tipo == Some('%') { "nan%".to_string() } else { "nan".to_string() };
+    }
+    if x.is_infinite() {
+        return if tipo == Some('%') { "inf%".to_string() } else { "inf".to_string() };
+    }
+    let p = precision.unwrap_or(6);
+    match tipo {
+        Some('f') => format!("{x:.p$}"),
+        Some('%') => format!("{:.p$}%", x * 100.0),
+        Some('e') => {
+            let cientifico = format!("{x:.p$e}");
+            let (mantisa, exponente) = cientifico.split_once('e').unwrap_or((&cientifico, "0"));
+            let exponente: i32 = exponente.parse().unwrap_or(0);
+            let signo = if exponente < 0 { '-' } else { '+' };
+            format!("{mantisa}e{signo}{:02}", exponente.abs())
+        }
+        _ => culebra_decimal_a_texto(x),
+    }
+}
+
+// ---- Biblioteca estándar: integradas, es::mate, es::tiempo, es::azar ----
+
+#[track_caller]
+fn culebra_maximo<T: PartialOrd + Clone>(lista: &CulebraLista<T>) -> T {
+    let elementos = lista.borrow();
+    let mut mejor = culebra_o(elementos.first(), "max de una lista vacía");
+    for elemento in elementos.iter().skip(1) {
+        if elemento > mejor {
+            mejor = elemento;
+        }
+    }
+    mejor.clone()
+}
+
+#[track_caller]
+fn culebra_minimo<T: PartialOrd + Clone>(lista: &CulebraLista<T>) -> T {
+    let elementos = lista.borrow();
+    let mut mejor = culebra_o(elementos.first(), "min de una lista vacía");
+    for elemento in elementos.iter().skip(1) {
+        if elemento < mejor {
+            mejor = elemento;
+        }
+    }
+    mejor.clone()
+}
+
+#[track_caller]
+fn culebra_abs_entero(n: i64) -> i64 {
+    culebra_o(n.checked_abs(), "abs dio un resultado que no cabe en un Entero")
+}
+
+fn culebra_abs_decimal(x: f64) -> f64 {
+    x.abs()
+}
+
+#[track_caller]
+fn culebra_suma_enteros(lista: &CulebraLista<i64>) -> i64 {
+    let mut total: i64 = 0;
+    for n in lista.borrow().iter() {
+        total = culebra_o(total.checked_add(*n), "una suma dio un resultado que no cabe en un Entero");
+    }
+    total
+}
+
+fn culebra_suma_decimales(lista: &CulebraLista<f64>) -> f64 {
+    lista.borrow().iter().fold(0.0, |total, x| total + x)
+}
+
+/// `round(x)` de Python: al par más cercano en los empates, y un Entero.
+#[track_caller]
+fn culebra_redondear(x: f64) -> i64 {
+    culebra_a_entero(x.round_ties_even())
+}
+
+/// `round(x, n)` de Python: el Decimal más cercano al valor redondeado a `n` cifras, que
+/// es lo que da formatear con `n` cifras y volver a leer.
+#[track_caller]
+fn culebra_redondear_a(x: f64, digitos: i64) -> f64 {
+    if digitos < 0 {
+        culebra_falla("redondear no acepta un número negativo de dígitos");
+    }
+    if !x.is_finite() || digitos > 340 {
+        return x;
+    }
+    format!("{:.*}", digitos as usize, x).parse().unwrap_or(x)
+}
+
+fn culebra_ordenado<T: PartialOrd + Clone>(lista: &CulebraLista<T>) -> CulebraLista<T> {
+    let mut elementos = lista.borrow().clone();
+    elementos.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    culebra_lista(elementos)
+}
+
+fn culebra_mate_pi() -> f64 {
+    std::f64::consts::PI
+}
+
+fn culebra_mate_e() -> f64 {
+    std::f64::consts::E
+}
+
+#[track_caller]
+fn culebra_mate_raiz(x: f64) -> f64 {
+    if x < 0.0 {
+        culebra_falla("no existe la raíz de un número negativo");
+    }
+    std::hint::black_box(x).sqrt()
+}
+
+#[track_caller]
+fn culebra_mate_piso(x: f64) -> i64 {
+    culebra_a_entero(x.floor())
+}
+
+#[track_caller]
+fn culebra_mate_techo(x: f64) -> i64 {
+    culebra_a_entero(x.ceil())
+}
+
+// `black_box` evita que LLVM calcule estas funciones al compilar con otra biblioteca
+// matemática que la del sistema, que es la que usa Python.
+fn culebra_mate_seno(x: f64) -> f64 {
+    std::hint::black_box(x).sin()
+}
+
+fn culebra_mate_coseno(x: f64) -> f64 {
+    std::hint::black_box(x).cos()
+}
+
+fn culebra_mate_tangente(x: f64) -> f64 {
+    std::hint::black_box(x).tan()
+}
+
+#[track_caller]
+fn culebra_mate_exp(x: f64) -> f64 {
+    let resultado = std::hint::black_box(x).exp();
+    if resultado.is_infinite() && x.is_finite() {
+        culebra_falla("exp dio un resultado demasiado grande para un Decimal");
+    }
+    resultado
+}
+
+#[track_caller]
+fn culebra_mate_log(x: f64) -> f64 {
+    if x <= 0.0 {
+        culebra_falla("el logaritmo solo existe para números positivos");
+    }
+    std::hint::black_box(x).ln()
+}
+
+#[track_caller]
+fn culebra_mate_log10(x: f64) -> f64 {
+    if x <= 0.0 {
+        culebra_falla("el logaritmo solo existe para números positivos");
+    }
+    std::hint::black_box(x).log10()
+}
+
+fn culebra_tiempo_ahora() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
+fn culebra_tiempo_reloj() -> f64 {
+    static INICIO: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    INICIO.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+}
+
+#[track_caller]
+fn culebra_tiempo_dormir(segundos: f64) {
+    if !(segundos >= 0.0) {
+        culebra_falla("dormir no recibe un tiempo negativo");
+    }
+    std::thread::sleep(std::time::Duration::from_secs_f64(segundos));
+}
+
+/// El Mersenne Twister de Python (`random`), para que con la misma semilla salgan los mismos
+/// números que en la traducción a Python.
+struct CulebraAzar {
+    estado: [u32; 624],
+    indice: usize,
+}
+
+impl CulebraAzar {
+    fn con_clave(clave: &[u32]) -> Self {
+        let mut estado = [0u32; 624];
+        estado[0] = 19650218;
+        for i in 1..624 {
+            estado[i] = 1812433253u32
+                .wrapping_mul(estado[i - 1] ^ (estado[i - 1] >> 30))
+                .wrapping_add(i as u32);
+        }
+        let (mut i, mut j) = (1usize, 0usize);
+        for _ in 0..624.max(clave.len()) {
+            estado[i] = (estado[i] ^ (estado[i - 1] ^ (estado[i - 1] >> 30)).wrapping_mul(1664525))
+                .wrapping_add(clave[j])
+                .wrapping_add(j as u32);
+            i += 1;
+            j += 1;
+            if i >= 624 {
+                estado[0] = estado[623];
+                i = 1;
+            }
+            if j >= clave.len() {
+                j = 0;
+            }
+        }
+        for _ in 0..623 {
+            estado[i] = (estado[i] ^ (estado[i - 1] ^ (estado[i - 1] >> 30)).wrapping_mul(1566083941))
+                .wrapping_sub(i as u32);
+            i += 1;
+            if i >= 624 {
+                estado[0] = estado[623];
+                i = 1;
+            }
+        }
+        estado[0] = 0x8000_0000;
+        CulebraAzar { estado, indice: 624 }
+    }
+
+    /// `random.seed(n)` con un entero: la clave son los bloques de 32 bits de |n|.
+    fn con_semilla(semilla: i64) -> Self {
+        let mut n = semilla.unsigned_abs();
+        let mut clave = Vec::new();
+        while n > 0 {
+            clave.push(n as u32);
+            n >>= 32;
+        }
+        if clave.is_empty() {
+            clave.push(0);
+        }
+        Self::con_clave(&clave)
+    }
+
+    fn siguiente(&mut self) -> u32 {
+        if self.indice >= 624 {
+            for k in 0..624 {
+                let y = (self.estado[k] & 0x8000_0000) | (self.estado[(k + 1) % 624] & 0x7fff_ffff);
+                let mut nuevo = self.estado[(k + 397) % 624] ^ (y >> 1);
+                if y & 1 != 0 {
+                    nuevo ^= 0x9908_b0df;
+                }
+                self.estado[k] = nuevo;
+            }
+            self.indice = 0;
+        }
+        let mut y = self.estado[self.indice];
+        self.indice += 1;
+        y ^= y >> 11;
+        y ^= (y << 7) & 0x9d2c_5680;
+        y ^= (y << 15) & 0xefc6_0000;
+        y ^ (y >> 18)
+    }
+
+    /// `getrandbits(k)`: las palabras de 32 bits se juntan de la menos significativa a la más.
+    fn bits(&mut self, mut k: u32) -> u64 {
+        if k <= 32 {
+            return (self.siguiente() >> (32 - k)) as u64;
+        }
+        let mut resultado = 0u64;
+        let mut desplazamiento = 0;
+        while k > 0 {
+            let mut palabra = self.siguiente();
+            if k < 32 {
+                palabra >>= 32 - k;
+            }
+            resultado |= (palabra as u64) << desplazamiento;
+            desplazamiento += 32;
+            k = k.saturating_sub(32);
+        }
+        resultado
+    }
+
+    /// `_randbelow(n)`: un número en [0, n) sin sesgo.
+    fn debajo_de(&mut self, n: u64) -> u64 {
+        let k = 64 - n.leading_zeros();
+        loop {
+            let r = self.bits(k);
+            if r < n {
+                return r;
+            }
+        }
+    }
+
+    fn decimal(&mut self) -> f64 {
+        let a = (self.siguiente() >> 5) as f64;
+        let b = (self.siguiente() >> 6) as f64;
+        (a * 67108864.0 + b) * (1.0 / 9007199254740992.0)
+    }
+}
+
+thread_local! {
+    static CULEBRA_AZAR: RefCell<Option<CulebraAzar>> = const { RefCell::new(None) };
+}
+
+fn culebra_con_azar<R>(usar: impl FnOnce(&mut CulebraAzar) -> R) -> R {
+    CULEBRA_AZAR.with(|azar| {
+        let mut azar = azar.borrow_mut();
+        let generador = azar.get_or_insert_with(|| {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            CulebraAzar::con_clave(&[nanos as u32, (nanos >> 32) as u32, std::process::id()])
+        });
+        usar(generador)
+    })
+}
+
+fn culebra_azar_semilla(semilla: i64) {
+    CULEBRA_AZAR.with(|azar| *azar.borrow_mut() = Some(CulebraAzar::con_semilla(semilla)));
+}
+
+#[track_caller]
+fn culebra_azar_entero(minimo: i64, maximo: i64) -> i64 {
+    if maximo < minimo {
+        culebra_falla("azar.entero necesita que el mínimo no pase del máximo");
+    }
+    let ancho = (maximo as i128 - minimo as i128 + 1) as u128;
+    if ancho > u64::MAX as u128 {
+        culebra_falla("el rango de azar.entero es demasiado grande");
+    }
+    let r = culebra_con_azar(|azar| azar.debajo_de(ancho as u64));
+    (minimo as i128 + r as i128) as i64
+}
+
+fn culebra_azar_decimal() -> f64 {
+    culebra_con_azar(|azar| azar.decimal())
+}
+
+#[track_caller]
+fn culebra_azar_elegir<T: Clone>(lista: &CulebraLista<T>) -> T {
+    let largo = lista.borrow().len();
+    if largo == 0 {
+        culebra_falla("no se puede elegir de una lista vacía");
+    }
+    let i = culebra_con_azar(|azar| azar.debajo_de(largo as u64)) as usize;
+    lista.borrow()[i].clone()
+}
+
+fn culebra_azar_barajar<T>(lista: &CulebraLista<T>) {
+    let mut elementos = lista.borrow_mut();
+    for i in (1..elementos.len()).rev() {
+        let j = culebra_con_azar(|azar| azar.debajo_de(i as u64 + 1)) as usize;
+        elementos.swap(i, j);
+    }
+}
+
 /// Escribe (o agrega al final de) un archivo, creándolo si no existe.
 #[track_caller]
 fn culebra_archivo_guardar(ruta: &str, texto: &str, agregar: bool) {
