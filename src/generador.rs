@@ -845,6 +845,15 @@ impl Generador {
             parametros.join(", ")
         );
         self.bloque(&funcion.cuerpo, 1);
+        // El semántico ya revisó que todo camino regresa, pero Rust ve el tipo de la última
+        // sentencia: código después de un `regresa` (que Python permite) dejaría un `()`.
+        let termina_en_regresa = matches!(
+            funcion.cuerpo.last().map(|s| &s.forma),
+            Some(FormaSentencia::Regresa(_))
+        );
+        if funcion.retorno != Tipo::Nada && !termina_en_regresa {
+            self.linea(1, "unreachable!()");
+        }
         self.rust.push_str("}\n");
     }
 

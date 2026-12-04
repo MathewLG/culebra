@@ -1,0 +1,14 @@
+función primero(numeros: Lista[Entero]) -> Entero:
+    regresa numeros[0]
+    # Como en Python, lo que sigue a un regresa nunca corre.
+    para n en numeros:
+        imprimir(n)
+
+función signo(n: Entero) -> Texto:
+    si n < 0:
+        regresa "negativo"
+    sino:
+        regresa "no negativo"
+
+función principal():
+    imprimir(primero([7, 8]), signo(-2), signo(3))
