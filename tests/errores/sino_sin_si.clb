@@ -1,0 +1,3 @@
+función principal():
+    sino:
+        imprimir(1)

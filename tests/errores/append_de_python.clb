@@ -1,0 +1,3 @@
+función principal():
+    numeros = [1, 2]
+    numeros.append(3)

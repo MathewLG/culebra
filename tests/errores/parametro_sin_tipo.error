@@ -1,0 +1,6 @@
+error: al parámetro 'n' le falta su tipo
+ --> tests/errores/parametro_sin_tipo.clb:1:16
+  |
+1 | función doble(n) -> Entero:
+  |                ^
+  = ayuda: escribe su tipo después de dos puntos, por ejemplo n: Entero

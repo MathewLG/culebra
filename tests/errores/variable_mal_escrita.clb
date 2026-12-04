@@ -1,0 +1,4 @@
+función principal():
+    total = 0
+    total += 5
+    imprimir(totla)

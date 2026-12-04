@@ -36,6 +36,7 @@ use crate::ast::{
 };
 use crate::error::{Error, Posicion};
 use crate::lexico::{self, Tipo, Token};
+use crate::sugerencias;
 
 pub fn analizar(tokens: &[Token]) -> Result<Programa, Error> {
     let mut analizador = Analizador { tokens, actual: 0 };
@@ -59,6 +60,12 @@ impl Analizador<'_> {
                 Tipo::NuevaLinea => self.avanzar(),
                 Tipo::Funcion => funciones.push(self.funcion()?),
                 Tipo::Estructura => estructuras.push(self.estructura()?),
+                Tipo::Identificador(ref nombre)
+                    if palabra_de_python(nombre).is_some()
+                        && matches!(self.ver_siguiente().tipo, Tipo::Identificador(_)) =>
+                {
+                    return Err(self.palabra_de_python(nombre));
+                }
                 Tipo::Enumeracion => enumeraciones.push(self.enumeracion()?),
                 Tipo::Usar => {
                     let posicion = self.ver().posicion;
@@ -330,6 +337,18 @@ impl Analizador<'_> {
                 Ok(Sentencia::Continuar(posicion))
             }
             Tipo::Coincidir => self.coincidir(),
+            // `match(x)` o `match.campo` pueden ser una función o variable del usuario.
+            Tipo::Identificador(nombre)
+                if palabra_de_python(&nombre).is_some()
+                    && !asigna_despues
+                    && !matches!(
+                        self.ver_siguiente().tipo,
+                        Tipo::ParenIzq | Tipo::Punto | Tipo::CorcheteIzq
+                    )
+                    && !self.es_declaracion_con_tipo() =>
+            {
+                Err(self.palabra_de_python(&nombre))
+            }
             Tipo::Caso => Err(
                 Error::nuevo("este caso no está dentro de un coincidir", posicion)
                     .con_ayuda("los casos van con sangría debajo de coincidir valor:"),
@@ -819,6 +838,14 @@ impl Analizador<'_> {
                 self.esperar(Tipo::ParenDer, "')' para cerrar el paréntesis")?;
                 Ok(expresion)
             }
+            Tipo::Mas if self.anterior() == Some(&Tipo::Mas) => {
+                Err(Error::nuevo("Culebra no tiene el operador ++", posicion)
+                    .con_ayuda("para sumar uno escribe: x += 1"))
+            }
+            Tipo::NuevaLinea if self.anterior() == Some(&Tipo::Menos) => {
+                Err(Error::nuevo("a esta resta le falta un valor", posicion)
+                    .con_ayuda("Culebra no tiene el operador --; para restar uno escribe: x -= 1"))
+            }
             otro => Err(Error::nuevo(
                 format!("esperaba un valor y encontré {}", describir(&otro)),
                 posicion,
@@ -909,18 +936,51 @@ impl Analizador<'_> {
     fn esperar(&mut self, tipo: Tipo, que: &str) -> Result<(), Error> {
         if self.ver().tipo == tipo {
             self.avanzar();
-            Ok(())
-        } else {
-            Err(Error::nuevo(
-                format!("esperaba {que} y encontré {}", describir(&self.ver().tipo)),
-                self.ver().posicion,
-            ))
+            return Ok(());
         }
+        let error = Error::nuevo(
+            format!("esperaba {que} y encontré {}", describir(&self.ver().tipo)),
+            self.ver().posicion,
+        );
+        Err(
+            if tipo == Tipo::DosPuntos && self.ver().tipo == Tipo::NuevaLinea {
+                error.con_ayuda(
+                    "la línea que abre un bloque termina en dos puntos, por ejemplo: si x > 0:",
+                )
+            } else {
+                error
+            },
+        )
+    }
+
+    /// El error para una palabra que se escribe así en Python, con su equivalente en Culebra.
+    fn palabra_de_python(&self, nombre: &str) -> Error {
+        let culebra = palabra_de_python(nombre).unwrap_or_default();
+        Error::nuevo(
+            format!("'{nombre}' no es una palabra de Culebra"),
+            self.ver().posicion,
+        )
+        .con_ayuda(format!("en Culebra se escribe {culebra}"))
     }
 
     fn ver(&self) -> &Token {
         // El análisis léxico siempre termina con `Fin`, así que el último token existe.
         &self.tokens[self.actual.min(self.tokens.len() - 1)]
+    }
+
+    /// `nombre: Tipo = valor`, a diferencia de `else:` al final de una línea.
+    fn es_declaracion_con_tipo(&self) -> bool {
+        self.ver_siguiente().tipo == Tipo::DosPuntos
+            && self
+                .tokens
+                .get(self.actual + 2)
+                .is_some_and(|token| token.tipo != Tipo::NuevaLinea)
+    }
+
+    fn anterior(&self) -> Option<&Tipo> {
+        self.actual
+            .checked_sub(1)
+            .map(|indice| &self.tokens[indice].tipo)
     }
 
     fn ver_siguiente(&self) -> &Token {
@@ -983,6 +1043,16 @@ fn destino(expresion: Expresion, posicion: Posicion) -> Result<Destino, Error> {
         _ => Err(Error::nuevo("aquí no se puede asignar", posicion).con_ayuda(
             "se asigna a una variable (x = 1), a un elemento (lista[0] = 1) o a un campo (p.x = 1); para comparar usa ==",
         )),
+    }
+}
+
+/// Las palabras clave de Python que alguien que viene de Python escribe por costumbre al
+/// inicio de una línea, con su equivalente en Culebra.
+fn palabra_de_python(nombre: &str) -> Option<&'static str> {
+    match nombre {
+        "if" | "elif" | "else" | "while" | "for" | "def" | "return" | "break" | "continue"
+        | "class" | "import" | "from" | "match" | "case" => sugerencias::de_python(nombre),
+        _ => None,
     }
 }
 

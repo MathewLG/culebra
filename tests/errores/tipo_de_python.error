@@ -1,0 +1,6 @@
+error: no conozco el tipo 'int'
+ --> tests/errores/tipo_de_python.clb:1:18
+  |
+1 | función doble(n: int) -> Entero:
+  |                  ^
+  = ayuda: en Culebra se escribe Entero

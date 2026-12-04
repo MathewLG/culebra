@@ -1,0 +1,6 @@
+error: la variable 'edad' es Entero y le quieres guardar un Texto
+ --> tests/errores/cambiar_tipo_de_variable.clb:3:5
+  |
+3 |     edad = "treinta"
+  |     ^
+  = ayuda: una variable conserva el tipo con el que se creó; usa otra variable o convierte el valor

@@ -1,0 +1,6 @@
+error: Lista[Entero] no tiene el método 'agrega'
+ --> tests/errores/metodo_mal_escrito.clb:3:13
+  |
+3 |     numeros.agrega(3)
+  |             ^
+  = ayuda: ¿quisiste decir 'agregar'?

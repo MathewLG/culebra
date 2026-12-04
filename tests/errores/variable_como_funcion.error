@@ -1,0 +1,6 @@
+error: 'total' es una variable, no una función
+ --> tests/errores/variable_como_funcion.clb:3:14
+  |
+3 |     imprimir(total())
+  |              ^
+  = ayuda: para usar su valor escribe total, sin paréntesis

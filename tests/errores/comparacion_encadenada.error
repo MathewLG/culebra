@@ -1,0 +1,6 @@
+error: no se pueden encadenar comparaciones
+ --> tests/errores/comparacion_encadenada.clb:3:20
+  |
+3 |     imprimir(1 < x < 10)
+  |                    ^
+  = ayuda: únelas con y, por ejemplo: a < b y b < c

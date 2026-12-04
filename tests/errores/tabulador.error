@@ -1,0 +1,6 @@
+error: la sangría usa un tabulador
+ --> tests/errores/tabulador.clb:2:1
+  |
+2 | 	imprimir("hola")
+  | ^
+  = ayuda: usa espacios para la sangría; se recomiendan 4 por nivel

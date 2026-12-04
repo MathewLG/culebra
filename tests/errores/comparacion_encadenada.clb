@@ -1,0 +1,3 @@
+función principal():
+    x = 5
+    imprimir(1 < x < 10)

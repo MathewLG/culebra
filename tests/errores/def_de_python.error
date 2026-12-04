@@ -1,0 +1,6 @@
+error: 'def' no es una palabra de Culebra
+ --> tests/errores/def_de_python.clb:1:1
+  |
+1 | def saludar():
+  | ^
+  = ayuda: en Culebra se escribe función

@@ -416,10 +416,19 @@ fn analizar_linea(
                     .con_ayuda("para negar una condición usa la palabra no; para comparar, !="));
             }
             otro => {
-                return Err(Error::nuevo(
-                    format!("no reconozco el carácter '{otro}'"),
-                    posicion,
-                ));
+                let error = Error::nuevo(format!("no reconozco el carácter '{otro}'"), posicion);
+                return Err(match otro {
+                    '&' => error.con_ayuda("para unir condiciones usa la palabra y"),
+                    '|' => error.con_ayuda("para unir condiciones usa la palabra o"),
+                    ';' => {
+                        error.con_ayuda("en Culebra cada instrucción va en su propia línea, sin ;")
+                    }
+                    '\'' => {
+                        Error::nuevo("los textos van entre comillas dobles, no simples", posicion)
+                            .con_ayuda("por ejemplo: \"hola\"")
+                    }
+                    _ => error,
+                });
             }
         }
     }
@@ -473,10 +482,10 @@ fn leer_numero(caracteres: &[char], inicio: usize, linea: usize) -> Result<(Tipo
         }
     }
     if caracteres.get(i).is_some_and(|c| c.is_alphabetic()) {
-        return Err(Error::nuevo(
-            "un número no puede llevar letras pegadas",
-            posicion,
-        ));
+        return Err(
+            Error::nuevo("un número no puede llevar letras pegadas", posicion)
+                .con_ayuda("si querías multiplicar, escribe el operador: 3 * x"),
+        );
     }
     let tipo = if es_decimal {
         Tipo::Decimal(

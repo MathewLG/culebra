@@ -1,0 +1,6 @@
+error: no existe la función 'imprmir'
+ --> tests/errores/funcion_mal_escrita.clb:2:5
+  |
+2 |     imprmir("hola")
+  |     ^
+  = ayuda: ¿quisiste decir 'imprimir'?

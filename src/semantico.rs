@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use crate::ast::{self, OperadorBinario, OperadorUnario};
 use crate::error::{Error, Posicion};
 use crate::ir::{self, FormaExpresion, FormaSentencia, Parte, Tipo};
+use crate::sugerencias;
 
 /// Nombres que Culebra ya usa para sus funciones integradas.
 const INTEGRADAS: [&str; 9] = [
@@ -641,7 +642,8 @@ impl Revisor<'_> {
                     return Err(Error::nuevo(
                         format!("{palabra} solo se puede usar dentro de un mientras o un para"),
                         *posicion,
-                    ));
+                    )
+                    .con_ayuda("para terminar la función antes usa regresa"));
                 }
                 if es_romper {
                     FormaSentencia::Romper
@@ -734,7 +736,7 @@ impl Revisor<'_> {
                         ),
                         posicion,
                     )
-                    .con_ayuda("una variable conserva el tipo con el que se creó; usa otra variable o convierte el valor")
+                    .con_ayuda(ayuda_de_conversion(&tipo, &valor.tipo))
                 })?;
                 Ok(FormaSentencia::Asignar {
                     nombre: nombre.to_string(),
@@ -1474,9 +1476,13 @@ impl Revisor<'_> {
             Some((_, tipo)) => Ok(tipo.clone()),
             None => {
                 let nombres: Vec<&str> = campos.iter().map(|(c, _)| c.as_str()).collect();
+                let ayuda = match sugerencias::parecido(campo, nombres.iter().copied()) {
+                    Some(parecido) => format!("¿quisiste decir '{parecido}'?"),
+                    None => format!("sus campos son: {}", nombres.join(", ")),
+                };
                 Err(
                     Error::nuevo(format!("{nombre} no tiene el campo '{campo}'"), posicion)
-                        .con_ayuda(format!("sus campos son: {}", nombres.join(", "))),
+                        .con_ayuda(ayuda),
                 )
             }
         }
@@ -1518,10 +1524,7 @@ impl Revisor<'_> {
                 });
             }
             let Some(firma) = self.firmas.get(nombre) else {
-                return Err(Error::nuevo(
-                    format!("no existe la función '{nombre}'"),
-                    posicion,
-                ));
+                return Err(self.funcion_desconocida(nombre, posicion));
             };
             let valores = self.ordenar_argumentos(
                 &format!("'{nombre}'"),
@@ -1771,6 +1774,11 @@ impl Revisor<'_> {
         parametros: &[(String, Tipo)],
         posicion: Posicion,
     ) -> Result<Vec<(usize, ir::Expresion)>, Error> {
+        let firma: Vec<String> = parametros
+            .iter()
+            .map(|(nombre, tipo)| format!("{nombre}: {}", tipo.nombre()))
+            .collect();
+        let firma = format!("{quien} recibe: {}", firma.join(", "));
         let mut asignados: Vec<Option<(usize, &ast::Argumento)>> = vec![None; parametros.len()];
         let mut hubo_nombre = false;
         for (escrito, argumento) in argumentos.iter().enumerate() {
@@ -1791,7 +1799,8 @@ impl Revisor<'_> {
                                 argumentos.len()
                             ),
                             posicion,
-                        ));
+                        )
+                        .con_ayuda(firma));
                     }
                     escrito
                 }
@@ -1835,7 +1844,8 @@ impl Revisor<'_> {
                             argumentos.len()
                         ),
                         posicion,
-                    ));
+                    )
+                    .con_ayuda(firma));
                 }
                 None => {
                     return Err(Error::nuevo(
@@ -2176,7 +2186,45 @@ impl Revisor<'_> {
             )
             .con_ayuda(format!("para llamarla escribe {nombre}(...)"))
         } else {
-            Error::nuevo(format!("no existe la variable '{nombre}'"), posicion)
+            let error = Error::nuevo(format!("no existe la variable '{nombre}'"), posicion);
+            if let Some(culebra) = sugerencias::de_python(nombre) {
+                return error.con_ayuda(format!("en Culebra se escribe {culebra}"));
+            }
+            let visibles: Vec<&str> = self
+                .ambitos
+                .iter()
+                .flat_map(|ambito| ambito.keys().map(String::as_str))
+                .collect();
+            match sugerencias::parecido(nombre, visibles) {
+                Some(parecido) => error.con_ayuda(format!("¿quisiste decir '{parecido}'?")),
+                None => error,
+            }
+        }
+    }
+
+    fn funcion_desconocida(&self, nombre: &str, posicion: Posicion) -> Error {
+        let error = Error::nuevo(format!("no existe la función '{nombre}'"), posicion);
+        if self.buscar(nombre).is_some() {
+            return Error::nuevo(
+                format!("'{nombre}' es una variable, no una función"),
+                posicion,
+            )
+            .con_ayuda(format!(
+                "para usar su valor escribe {nombre}, sin paréntesis"
+            ));
+        }
+        if let Some(culebra) = sugerencias::de_python(nombre) {
+            return error.con_ayuda(format!("en Culebra se escribe {culebra}(...)"));
+        }
+        let candidatos = self
+            .firmas
+            .keys()
+            .map(String::as_str)
+            .chain(INTEGRADAS)
+            .chain(self.definiciones.estructuras.keys().map(String::as_str));
+        match sugerencias::parecido(nombre, candidatos) {
+            Some(parecido) => error.con_ayuda(format!("¿quisiste decir '{parecido}'?")),
+            None => error,
         }
     }
 }
@@ -2209,7 +2257,23 @@ fn variables_de_recorrido(
             ),
             posicion,
         )
-        .con_ayuda("por ejemplo: para i en rango(10): o para x en lista:")),
+        .con_ayuda(if *otro == Tipo::Entero {
+            "para repetir algo n veces usa rango: para i en rango(n):"
+        } else {
+            "por ejemplo: para i en rango(10): o para x en lista:"
+        })),
+    }
+}
+
+/// Qué hacer cuando un valor no cabe en el tipo de una variable.
+fn ayuda_de_conversion(esperado: &Tipo, recibido: &Tipo) -> String {
+    match (esperado, recibido) {
+        (Tipo::Entero, Tipo::Decimal) => {
+            "para guardar un Decimal en un Entero conviértelo con entero(...); para dividir sin decimales usa //".to_string()
+        }
+        (Tipo::Texto, _) => "para convertir un valor en Texto usa texto(...)".to_string(),
+        _ => "una variable conserva el tipo con el que se creó; usa otra variable o convierte el valor"
+            .to_string(),
     }
 }
 
@@ -2230,7 +2294,7 @@ fn valor_inicial(tipo: &Tipo) -> Option<String> {
 }
 
 fn metodo_desconocido(tipo: &Tipo, nombre: &str, posicion: Posicion) -> Error {
-    let disponibles = match tipo {
+    let disponibles: &str = match tipo {
         Tipo::Lista(_) => {
             "agregar, sacar, insertar, ordenar, invertir, limpiar, copiar, posicion, contar, tomar"
         }
@@ -2244,11 +2308,20 @@ fn metodo_desconocido(tipo: &Tipo, nombre: &str, posicion: Posicion) -> Error {
             return Error::nuevo(format!("un {} no tiene métodos", tipo.nombre()), posicion);
         }
     };
-    Error::nuevo(
+    let error = Error::nuevo(
         format!("{} no tiene el método '{nombre}'", tipo.nombre()),
         posicion,
-    )
-    .con_ayuda(format!("los métodos disponibles son: {disponibles}"))
+    );
+    let metodos = disponibles.split(", ");
+    if let Some(culebra) = sugerencias::de_python(nombre)
+        && disponibles.split(", ").any(|m| m == culebra)
+    {
+        return error.con_ayuda(format!("en Culebra se escribe {culebra}"));
+    }
+    match sugerencias::parecido(nombre, metodos) {
+        Some(parecido) => error.con_ayuda(format!("¿quisiste decir '{parecido}'?")),
+        None => error.con_ayuda(format!("los métodos disponibles son: {disponibles}")),
+    }
 }
 
 /// Las funciones y métodos integrados no reciben argumentos con nombre.
@@ -2329,9 +2402,8 @@ fn tipo_escrito(tipo: &ast::TipoEscrito, definiciones: &Definiciones) -> Result<
             Ok(Tipo::Opcion(Box::new(valor)))
         }
         "Resultado" => {
-            let [valor, error] =
-                <[Tipo; 2]>::try_from(argumentos(2, "Resultado[Entero, Texto]")?)
-                    .unwrap_or_else(|_| unreachable!("se revisó la cantidad"));
+            let [valor, error] = <[Tipo; 2]>::try_from(argumentos(2, "Resultado[Entero, Texto]")?)
+                .unwrap_or_else(|_| unreachable!("se revisó la cantidad"));
             Ok(Tipo::Resultado(Box::new(valor), Box::new(error)))
         }
         "Diccionario" => {
@@ -2347,10 +2419,21 @@ fn tipo_escrito(tipo: &ast::TipoEscrito, definiciones: &Definiciones) -> Result<
         nombre if definiciones.enumeraciones.contains_key(nombre) => {
             sin_argumentos(Tipo::Enumeracion(nombre.to_string()))
         }
-        otro => Err(
-            Error::nuevo(format!("no conozco el tipo '{otro}'"), tipo.posicion)
-                .con_ayuda("los tipos disponibles son Entero, Decimal, Texto, Booleano, Lista[...], Opción[...], Resultado[...] y los tipos de tu programa"),
-        ),
+        otro => {
+            let error = Error::nuevo(format!("no conozco el tipo '{otro}'"), tipo.posicion);
+            if let Some(culebra) = sugerencias::tipo_de_python(otro) {
+                return Err(error.con_ayuda(format!("en Culebra se escribe {culebra}")));
+            }
+            let candidatos = TIPOS_INTEGRADOS
+                .iter()
+                .copied()
+                .chain(definiciones.estructuras.keys().map(String::as_str))
+                .chain(definiciones.enumeraciones.keys().map(String::as_str));
+            Err(match sugerencias::parecido(otro, candidatos) {
+                Some(parecido) => error.con_ayuda(format!("¿quisiste decir '{parecido}'?")),
+                None => error.con_ayuda("los tipos disponibles son Entero, Decimal, Texto, Booleano, Lista[...], Opción[...], Resultado[...] y los tipos de tu programa"),
+            })
+        }
     }
 }
 

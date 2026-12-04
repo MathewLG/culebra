@@ -1,0 +1,6 @@
+error: romper solo se puede usar dentro de un mientras o un para
+ --> tests/errores/romper_fuera_de_ciclo.clb:2:5
+  |
+2 |     romper
+  |     ^
+  = ayuda: para terminar la función antes usa regresa

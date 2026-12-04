@@ -1,0 +1,6 @@
+error: esperaba ':' al final del si y encontré el fin de la línea
+ --> tests/errores/falta_dos_puntos.clb:3:13
+  |
+3 |     si x > 0
+  |             ^
+  = ayuda: la línea que abre un bloque termina en dos puntos, por ejemplo: si x > 0:

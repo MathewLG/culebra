@@ -1,0 +1,5 @@
+función doble(n: int) -> Entero:
+    regresa n * 2
+
+función principal():
+    imprimir(doble(2))

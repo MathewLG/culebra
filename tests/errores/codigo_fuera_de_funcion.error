@@ -1,0 +1,6 @@
+error: esperaba una función y encontré el nombre 'imprimir'
+ --> tests/errores/codigo_fuera_de_funcion.clb:1:1
+  |
+1 | imprimir("hola")
+  | ^
+  = ayuda: todo el código vive dentro de funciones; el programa empieza en función principal():

@@ -60,7 +60,7 @@ Como en Python, una lista o una estructura se comparte: después de `b = a`, un 
 
 El hito de la fase 2 se cumple: el programa de conteo de palabras del documento de diseño ([`tests/programas/conteo_de_palabras.clb`](tests/programas/conteo_de_palabras.clb)) compila y da el mismo resultado que su versión en Python.
 
-Lo que sigue (fase 3): errores que enseñan. La traducción a Python y las pruebas diferenciales ya están.
+La fase 3 también se cumple: los errores más comunes de principiante tienen un mensaje revisado y probado, y todos los programas de prueba dan la misma salida traducidos a Python. Lo que sigue (fase 4): el análisis de propiedad, para que los valores se muevan o se presten en lugar de contarse.
 
 ## Uso
 
@@ -92,6 +92,19 @@ error: el texto no se cerró
   = ayuda: cierra el texto con comillas dobles: "
 ```
 
+Si escribes como en Python, Culebra te dice cómo se escribe aquí, y si te equivocas al escribir un nombre, te sugiere el parecido:
+
+```
+error: no existe la variable 'totla'
+ --> cuenta.clb:4:14
+  |
+4 |     imprimir(totla)
+  |              ^
+  = ayuda: ¿quisiste decir 'total'?
+```
+
+[`docs/errores-de-principiante.md`](docs/errores-de-principiante.md) reúne los 35 errores más comunes de principiante con el mensaje de cada uno, y cada uno tiene su prueba.
+
 ## Cómo está hecho
 
 ```
@@ -102,6 +115,8 @@ src/
   ir.rs          la representación intermedia, con el tipo de cada expresión
   generador.rs   representación intermedia → código Rust
   error.rs       formato de los errores
+  sugerencias.rs nombres parecidos y equivalencias de Python para las ayudas
+  python.rs      traducción a Python
   main.rs        la herramienta de línea de comandos
 ```
 

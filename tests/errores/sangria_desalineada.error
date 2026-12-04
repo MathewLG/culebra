@@ -1,0 +1,6 @@
+error: la sangría no coincide con ningún nivel anterior
+ --> tests/errores/sangria_desalineada.clb:4:7
+  |
+4 |       imprimir(2)
+  |       ^
+  = ayuda: alinea esta línea con el bloque al que pertenece

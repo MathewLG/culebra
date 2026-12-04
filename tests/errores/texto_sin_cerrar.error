@@ -1,0 +1,6 @@
+error: el texto no se cerró
+ --> tests/errores/texto_sin_cerrar.clb:2:14
+  |
+2 |     imprimir("hola)
+  |              ^
+  = ayuda: cierra el texto con comillas dobles: "

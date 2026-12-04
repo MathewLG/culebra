@@ -1,0 +1,4 @@
+función principal():
+    x = 3
+    if x > 2:
+        imprimir("grande")

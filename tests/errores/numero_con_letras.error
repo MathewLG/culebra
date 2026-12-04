@@ -1,0 +1,6 @@
+error: un número no puede llevar letras pegadas
+ --> tests/errores/numero_con_letras.clb:2:9
+  |
+2 |     x = 3x
+  |         ^
+  = ayuda: si querías multiplicar, escribe el operador: 3 * x
