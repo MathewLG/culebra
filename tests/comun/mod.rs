@@ -106,7 +106,11 @@ pub fn correr_culebra(fuente: &str, nombre: &str, limite: Duration) -> Option<Ou
     let archivo = carpeta.join(nombre);
     fs::write(&archivo, fuente).expect("no pude escribir el programa");
     let mut comando = Command::new(env!("CARGO_BIN_EXE_culebra"));
-    comando.arg("correr").arg(&archivo);
+    // Con varios hilos los ciclos repartidos corren en paralelo aunque haya un solo núcleo.
+    comando
+        .arg("correr")
+        .arg(&archivo)
+        .env("CULEBRA_HILOS", "3");
     let resultado = ejecutar_con_limite(&mut comando, limite);
     let _ = fs::remove_file(&archivo);
     resultado

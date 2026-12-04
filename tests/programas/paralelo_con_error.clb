@@ -1,0 +1,14 @@
+# Dos vueltas de un ciclo repartido fallan. Sale el error de la primera, como en
+# secuencia, aunque el hilo de la vuelta 250 termine antes.
+
+función inverso(n: Entero) -> Entero:
+    si n == 250:
+        regresa 9223372036854775807 + n
+    regresa 1000 // (n - 120)
+
+función principal():
+    resultados = [0 para i en rango(300)]
+    imprimir("antes")
+    para i en rango(300):
+        resultados[i] = inverso(i)
+    imprimir(resultados[0])

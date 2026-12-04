@@ -30,6 +30,87 @@ fn culebra_falla(mensaje: &str) -> ! {
     panic!("{}", mensaje)
 }
 
+thread_local! {
+    /// En los hilos de un ciclo repartido, un error no se imprime ahí: lo informa el hilo
+    /// principal, en el orden en que habría salido en secuencia.
+    static CULEBRA_EN_HILO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn culebra_mensaje_de(error: &(dyn std::any::Any + Send)) -> String {
+    error
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| error.downcast_ref::<&str>().map(|m| m.to_string()))
+        .unwrap_or_else(|| "error desconocido".to_string())
+}
+
+/// Cuántos hilos usar para un ciclo de `inicio` a `fin`: uno si no vale la pena repartirlo.
+/// `CULEBRA_HILOS` cambia el número de núcleos.
+fn culebra_hilos(inicio: i64, fin: i64) -> usize {
+    static NUCLEOS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let nucleos = *NUCLEOS.get_or_init(|| {
+        std::env::var("CULEBRA_HILOS")
+            .ok()
+            .and_then(|h| h.parse().ok())
+            .unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1))
+            .max(1)
+    });
+    let vueltas = (fin as i128 - inicio as i128).max(0);
+    nucleos.min(vueltas.min(usize::MAX as i128) as usize).max(1)
+}
+
+/// Calcula `vuelta(i)` para cada `i` de `inicio` a `fin`, repartido entre `hilos`. Regresa
+/// los resultados en orden hasta la primera vuelta que falló, y el error de esa vuelta.
+fn culebra_repartir<T: Send, F: Fn(i64) -> T + Sync>(
+    inicio: i64,
+    fin: i64,
+    hilos: usize,
+    vuelta: F,
+) -> (Vec<T>, Option<String>) {
+    let vueltas = (fin - inicio) as usize;
+    let tramo = vueltas.div_ceil(hilos);
+    let vuelta = &vuelta;
+    let partes: Vec<(Vec<T>, Option<String>)> = std::thread::scope(|alcance| {
+        let manijas: Vec<_> = (0..hilos)
+            .map(|h| {
+                let desde = (h * tramo).min(vueltas);
+                let hasta = ((h + 1) * tramo).min(vueltas);
+                std::thread::Builder::new()
+                    .stack_size(64 * 1024 * 1024)
+                    .spawn_scoped(alcance, move || {
+                        CULEBRA_EN_HILO.with(|c| c.set(true));
+                        let mut valores = Vec::with_capacity(hasta - desde);
+                        for k in desde..hasta {
+                            let i = inicio + k as i64;
+                            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| vuelta(i))) {
+                                Ok(valor) => valores.push(valor),
+                                Err(error) => return (valores, Some(culebra_mensaje_de(&*error))),
+                            }
+                        }
+                        (valores, None)
+                    })
+                    .unwrap_or_else(|_| culebra_falla("no se pudo crear un hilo"))
+            })
+            .collect();
+        manijas
+            .into_iter()
+            .map(|m| m.join().unwrap_or_else(|_| culebra_falla("un hilo terminó mal")))
+            .collect()
+    });
+    let mut todos = Vec::with_capacity(vueltas);
+    for (valores, error) in partes {
+        todos.extend(valores);
+        if error.is_some() {
+            return (todos, error);
+        }
+    }
+    (todos, None)
+}
+
+fn culebra_vista_indice<T: Copy>(vista: &[T], indice: i64) -> T {
+    vista[culebra_posicion(indice, vista.len(), "de la lista", "elemento")]
+}
+
 fn culebra_sumar(a: i64, b: i64) -> i64 {
     a.checked_add(b).unwrap_or_else(|| culebra_falla("una suma dio un resultado que no cabe en un Entero"))
 }
@@ -671,6 +752,9 @@ fn culebra_juntar(separador: &str, partes: &CulebraLista<Rc<str>>) -> Rc<str> {
 
 const PRINCIPAL: &str = r#"fn main() {
     std::panic::set_hook(Box::new(|informacion| {
+        if CULEBRA_EN_HILO.with(|c| c.get()) {
+            return;
+        }
         let mensaje = informacion
             .payload()
             .downcast_ref::<String>()
@@ -689,6 +773,8 @@ pub fn generar(programa: &Programa, archivo: &str) -> String {
         archivo: archivo.to_string(),
         contador: 0,
         enumeraciones: programa.enumeraciones.clone(),
+        puras: crate::paralelo::funciones_puras(programa),
+        en_paralelo: false,
     };
     let _ = writeln!(
         generador.rust,
@@ -724,6 +810,26 @@ struct Generador {
     contador: usize,
     /// Para escribir los patrones de `coincidir`, que nombran los campos de cada variante.
     enumeraciones: Vec<Enumeracion>,
+    /// Las funciones que se pueden llamar desde cualquier hilo.
+    puras: std::collections::HashSet<String>,
+    /// Si se está escribiendo el cuerpo de un ciclo repartido: lo de adentro va en secuencia.
+    en_paralelo: bool,
+}
+
+thread_local! {
+    /// Mientras se escribe el cuerpo de un ciclo repartido, las listas que lee, con el número
+    /// de su rebanada (`culebra_vista_N`), que es lo que el hilo puede tocar.
+    static VISTAS: std::cell::RefCell<std::collections::HashMap<String, usize>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// La rebanada que reemplaza a una lista dentro de un ciclo repartido, si la hay.
+fn vista(lista: &Expresion) -> Option<String> {
+    let nombre = match &lista.forma {
+        FormaExpresion::Variable(n) | FormaExpresion::Mover(n) | FormaExpresion::Prestado(n) => n,
+        _ => return None,
+    };
+    VISTAS.with(|v| v.borrow().get(nombre).map(|k| format!("culebra_vista_{k}")))
 }
 
 impl Generador {
@@ -983,8 +1089,17 @@ impl Generador {
                 fin,
                 paso,
                 cuerpo,
+                ..
             } => {
-                self.para(&variable(nombre), inicio, fin, paso.as_ref(), cuerpo, nivel);
+                let plan = if self.en_paralelo {
+                    None
+                } else {
+                    crate::paralelo::planear(sentencia, &self.puras).ok()
+                };
+                match plan {
+                    Some(plan) => self.para_paralelo(nombre, inicio, fin, cuerpo, &plan, nivel),
+                    None => self.para(&variable(nombre), inicio, fin, paso.as_ref(), cuerpo, nivel),
+                }
             }
             FormaSentencia::ParaEn {
                 variables,
@@ -1012,6 +1127,108 @@ impl Generador {
 
     /// `rango(inicio, fin)` se vuelve un rango de Rust. Con paso hace falta un ciclo propio,
     /// porque el paso puede ser negativo y se conoce hasta que el programa corre.
+    /// Un ciclo que el análisis de [`crate::paralelo`] aprobó. Si al correr hay un solo
+    /// núcleo, muy pocas vueltas, índices fuera de la lista, o la lista escrita es la misma
+    /// que una leída, va en secuencia como siempre.
+    fn para_paralelo(
+        &mut self,
+        nombre: &str,
+        inicio: &Expresion,
+        fin: &Expresion,
+        cuerpo: &[Sentencia],
+        plan: &crate::paralelo::Plan,
+        nivel: usize,
+    ) {
+        let n = self.contador;
+        self.contador += 1;
+        let (inicio_v, fin_v, hilos_v) = (
+            format!("culebra_inicio_{n}"),
+            format!("culebra_fin_{n}"),
+            format!("culebra_hilos_{n}"),
+        );
+        let escrita = prestado(&plan.escrita);
+        let Tipo::Lista(elemento) = &plan.escrita.tipo else {
+            unreachable!("el plan siempre escribe en una lista");
+        };
+        let dentro = nivel + 1;
+        self.linea(nivel, "{");
+        self.linea(
+            dentro,
+            &format!("let {inicio_v}: i64 = {};", expresion_rust(inicio)),
+        );
+        self.linea(
+            dentro,
+            &format!("let {fin_v}: i64 = {};", expresion_rust(fin)),
+        );
+        self.linea(
+            dentro,
+            &format!("let {hilos_v} = culebra_hilos({inicio_v}, {fin_v});"),
+        );
+        // Si algún índice cae fuera de la lista, en secuencia sale el error en su vuelta; no
+        // tiene caso calcular antes todas las demás.
+        let mut condicion =
+            format!("{hilos_v} > 1 && {inicio_v} >= 0 && {fin_v} <= culebra_largo(&{escrita})");
+        for lista in &plan.leidas {
+            let _ = write!(
+                condicion,
+                " && !Rc::ptr_eq(&{escrita}, &{})",
+                prestado(lista)
+            );
+        }
+        self.linea(dentro, &format!("if {condicion} {{"));
+        let adentro = dentro + 1;
+        // Cada lista leída se presta como rebanada, que sí puede cruzar entre hilos.
+        for (k, lista) in plan.leidas.iter().enumerate() {
+            self.linea(
+                adentro,
+                &format!("let culebra_lectura_{k} = {}.borrow();", prestado(lista)),
+            );
+            self.linea(
+                adentro,
+                &format!("let culebra_vista_{k}: &[_] = &culebra_lectura_{k};"),
+            );
+        }
+        let (ultima, antes) = cuerpo.split_last().expect("el plan exige un cuerpo");
+        let FormaSentencia::AsignarIndice { valor, .. } = &ultima.forma else {
+            unreachable!("el plan exige que la última sentencia sea lista[i] = valor");
+        };
+        self.linea(
+            adentro,
+            &format!(
+                "let (culebra_valores, culebra_error) = culebra_repartir({inicio_v}, {fin_v}, {hilos_v}, |{}: i64| -> {} {{",
+                variable(nombre),
+                tipo_rust(elemento)
+            ),
+        );
+        VISTAS.with(|v| *v.borrow_mut() = crate::paralelo::vistas(plan));
+        self.en_paralelo = true;
+        self.bloque(antes, adentro + 1);
+        let valor = expresion_rust(valor);
+        self.linea(adentro + 1, &valor);
+        self.en_paralelo = false;
+        VISTAS.with(|v| v.borrow_mut().clear());
+        self.linea(adentro, "});");
+        // Los resultados se escriben en orden: si una vuelta falló, primero quedan escritas
+        // las anteriores y luego sale su error, como en secuencia.
+        self.linea(
+            adentro,
+            &format!(
+                "for (culebra_k, culebra_valor) in culebra_valores.into_iter().enumerate() {{ culebra_poner(&{escrita}, {inicio_v} + culebra_k as i64, culebra_valor); }}"
+            ),
+        );
+        self.linea(
+            adentro,
+            "if let Some(culebra_mensaje) = culebra_error { culebra_falla(&culebra_mensaje); }",
+        );
+        self.linea(dentro, "} else {");
+        let texto = format!("for mut {} in {inicio_v}..{fin_v} {{", variable(nombre));
+        self.linea(adentro, &texto);
+        self.bloque(cuerpo, adentro + 1);
+        self.linea(adentro, "}");
+        self.linea(dentro, "}");
+        self.linea(nivel, "}");
+    }
+
     fn para(
         &mut self,
         nombre: &str,
@@ -1404,6 +1621,11 @@ fn expresion_rust(expresion: &Expresion) -> String {
             prestado(objeto),
             expresion_rust(indice)
         ),
+        FormaExpresion::Indice { objeto, indice } if vista(objeto).is_some() => format!(
+            "culebra_vista_indice({}, {})",
+            vista(objeto).unwrap_or_default(),
+            expresion_rust(indice)
+        ),
         FormaExpresion::Indice { objeto, indice } => format!(
             "culebra_indice(&{}, {})",
             prestado(objeto),
@@ -1469,6 +1691,9 @@ fn expresion_rust(expresion: &Expresion) -> String {
         }
         FormaExpresion::Longitud(valor) if matches!(valor.tipo, Tipo::Diccionario(..)) => {
             format!("culebra_dicc_largo(&{})", prestado(valor))
+        }
+        FormaExpresion::Longitud(valor) if vista(valor).is_some() => {
+            format!("({}.len() as i64)", vista(valor).unwrap_or_default())
         }
         FormaExpresion::Longitud(valor) => format!("culebra_largo(&{})", prestado(valor)),
         FormaExpresion::Diccionario(pares) => {

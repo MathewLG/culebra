@@ -558,6 +558,7 @@ impl Traductor {
                 fin,
                 paso,
                 cuerpo,
+                ..
             } => {
                 let rango = match paso {
                     None => format!("range({}, {})", self.expresion(inicio), self.expresion(fin)),
@@ -1075,6 +1076,7 @@ fn variables_del_programa(programa: &Programa) -> HashSet<String> {
                     fin,
                     paso,
                     cuerpo,
+                    ..
                 } => {
                     nombres.insert(variable.clone());
                     expresiones.extend([inicio, fin]);

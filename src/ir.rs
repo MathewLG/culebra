@@ -151,6 +151,8 @@ pub enum FormaSentencia {
         fin: Expresion,
         paso: Option<Expresion>,
         cuerpo: Vec<Sentencia>,
+        /// `para ... en secuencia`: el usuario pidió que no se reparta entre hilos.
+        en_secuencia: bool,
     },
     /// `para variable en coleccion`, sobre una `Lista`, las letras de un `Texto` o las
     /// claves de un `Diccionario` (con dos variables, sus claves y valores). Como en Python,

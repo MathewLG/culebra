@@ -139,6 +139,8 @@ pub enum Sentencia {
         variables: Vec<String>,
         iterable: Expresion,
         cuerpo: Vec<Sentencia>,
+        /// `para ... en secuencia`: no se reparte entre hilos.
+        en_secuencia: bool,
         posicion: Posicion,
     },
     Regresa {

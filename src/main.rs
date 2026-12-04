@@ -11,6 +11,7 @@ Uso:
   culebra ver-rust <archivo.clb>               muestra el código Rust generado
   culebra traducir --a python <archivo.clb>    traduce el programa a Python
   culebra estadisticas <archivo.clb>           cuántos valores se mueven y cuántos se cuentan
+  culebra explicar <archivo.clb>               qué ciclos se reparten entre núcleos y por qué
   culebra --version                            muestra la versión
   culebra ayuda                                muestra esta ayuda
 ";
@@ -37,6 +38,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }),
         ["estadisticas" | "estadísticas", archivo] => estadisticas(archivo),
+        ["explicar", archivo] => explicar(archivo),
         ["traducir", ..] => Err(
             "por ahora Culebra solo traduce a Python: culebra traducir --a python <archivo.clb>"
                 .to_string(),
@@ -59,6 +61,24 @@ fn main() -> ExitCode {
         }
         ExitCode::FAILURE
     })
+}
+
+fn explicar(archivo: &str) -> Result<ExitCode, String> {
+    let fuente =
+        fs::read_to_string(archivo).map_err(|e| format!("error: no pude leer {archivo}: {e}"))?;
+    let fuente = culebra::normalizar(&fuente);
+    let ciclos =
+        culebra::explicar_paralelismo(&fuente).map_err(|error| error.mostrar(&fuente, archivo))?;
+    if ciclos.is_empty() {
+        println!("El programa no tiene ciclos para.");
+    }
+    for (funcion, linea, resultado) in ciclos {
+        match resultado {
+            Ok(()) => println!("línea {linea} ({funcion}): se reparte entre los núcleos"),
+            Err(razon) => println!("línea {linea} ({funcion}): va en secuencia porque {razon}"),
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn estadisticas(archivo: &str) -> Result<ExitCode, String> {

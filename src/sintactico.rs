@@ -306,13 +306,14 @@ impl Analizador<'_> {
             Tipo::Para => {
                 self.avanzar();
                 let variables = self.variables_de_para()?;
-                let iterable = self.expresion()?;
+                let (iterable, en_secuencia) = separar_en_secuencia(self.expresion()?);
                 self.esperar(Tipo::DosPuntos, "':' al final del para")?;
                 let cuerpo = self.bloque("el para")?;
                 Ok(Sentencia::Para {
                     variables,
                     iterable,
                     cuerpo,
+                    en_secuencia,
                     posicion,
                 })
             }
@@ -1173,6 +1174,22 @@ fn describir(tipo: &Tipo) -> String {
         Tipo::Fin => "el fin del archivo",
     };
     fijo.to_string()
+}
+
+/// `para x en coleccion en secuencia` se lee primero como `coleccion en secuencia`, la
+/// pregunta de pertenencia; aquí se separa la marca de la colección.
+fn separar_en_secuencia(iterable: Expresion) -> (Expresion, bool) {
+    match iterable {
+        Expresion::Binaria {
+            operador: OperadorBinario::En,
+            izquierda,
+            derecha,
+            ..
+        } if matches!(&*derecha, Expresion::Variable { nombre, .. } if nombre == "secuencia") => {
+            (*izquierda, true)
+        }
+        otra => (otra, false),
+    }
 }
 
 #[cfg(test)]
