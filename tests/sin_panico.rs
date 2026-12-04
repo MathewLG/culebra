@@ -188,6 +188,12 @@ fn el_compilador_nunca_truena_y_lo_que_acepta_compila() {
         let base = &programas[azar.hasta(programas.len())];
         let mutante = mutar(base, &mut azar);
         let resultado = panic::catch_unwind(AssertUnwindSafe(|| {
+            // El formateador tampoco truena, y nunca cambia el significado de lo que lee.
+            if let Err(error) = culebra::formateador::formatear(&culebra::normalizar(&mutante))
+                && error.mensaje.starts_with("error interno")
+            {
+                panic!("el formateador cambió el significado del programa");
+            }
             match culebra::compilar_a_rust(&mutante, "mutante.clb") {
                 Ok(rust) => Some(rust),
                 Err(error) => {

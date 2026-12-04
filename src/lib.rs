@@ -5,6 +5,7 @@
 
 pub mod ast;
 pub mod error;
+pub mod formateador;
 pub mod generador;
 pub mod ir;
 pub mod lexico;

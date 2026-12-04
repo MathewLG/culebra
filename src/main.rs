@@ -13,6 +13,8 @@ Uso:
   culebra traducir --a python <archivo.clb>    traduce el programa a Python
   culebra estadisticas <archivo.clb>           cuántos valores se mueven y cuántos se cuentan
   culebra explicar <archivo.clb>               qué ciclos se reparten entre núcleos y por qué
+  culebra formatear <archivo.clb>...           escribe los archivos en la forma canónica
+  culebra formatear --revisar <archivo.clb>... solo dice cuáles no están formateados
   culebra --version                            muestra la versión
   culebra ayuda                                muestra esta ayuda
 ";
@@ -49,6 +51,10 @@ fn main() -> ExitCode {
         }),
         ["estadisticas" | "estadísticas", archivo] => estadisticas(archivo),
         ["explicar", archivo] => explicar(archivo),
+        ["formatear", "--revisar", archivos @ ..] if !archivos.is_empty() => {
+            formatear(archivos, false)
+        }
+        ["formatear", archivos @ ..] if !archivos.is_empty() => formatear(archivos, true),
         ["traducir", ..] => Err(
             "por ahora Culebra solo traduce a Python: culebra traducir --a python <archivo.clb>"
                 .to_string(),
@@ -71,6 +77,39 @@ fn main() -> ExitCode {
         }
         ExitCode::FAILURE
     })
+}
+
+/// Formatea cada archivo. Con `escribir` en falso no cambia nada: termina con error si algún
+/// archivo no está formateado, para usarlo en integración continua.
+fn formatear(archivos: &[&str], escribir: bool) -> Result<ExitCode, String> {
+    let mut pendientes = 0;
+    for archivo in archivos {
+        let original = fs::read_to_string(archivo)
+            .map_err(|e| format!("error: no pude leer {archivo}: {e}"))?;
+        let fuente = culebra::normalizar(&original);
+        let formateado = culebra::formateador::formatear(&fuente)
+            .map_err(|error| error.mostrar(&fuente, archivo))?;
+        if formateado == original {
+            continue;
+        }
+        pendientes += 1;
+        if escribir {
+            fs::write(archivo, &formateado)
+                .map_err(|e| format!("error: no pude escribir {archivo}: {e}"))?;
+            println!("formateado: {archivo}");
+        } else {
+            println!("sin formato: {archivo}");
+        }
+    }
+    if !escribir && pendientes > 0 {
+        return Err(format!(
+            "{pendientes} archivo(s) sin formato; corre culebra formatear para arreglarlos"
+        ));
+    }
+    if pendientes == 0 {
+        println!("todo estaba formateado");
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn explicar(archivo: &str) -> Result<ExitCode, String> {
