@@ -78,6 +78,7 @@ culebra ver-rust programa.clb               # muestra el Rust generado
 culebra traducir --a python programa.clb    # lo traduce a Python
 culebra estadisticas programa.clb           # cuántas lecturas se mueven, se prestan o se cuentan
 culebra explicar programa.clb               # qué ciclos se reparten entre núcleos y por qué
+culebra compilar --para python modulo.clb   # un módulo que se importa desde Python
 ```
 
 `traducir --a python` genera Python legible que imprime exactamente lo mismo que el programa compilado, incluidos los errores al ejecutar: los desbordes de `Entero` se imitan aunque Python no tenga límite para los enteros. Sirve como salida de emergencia, y el compilador lo usa para probarse a sí mismo.
@@ -116,6 +117,21 @@ función principal():
 Los nombres del crate se usan tal cual, en inglés. En la frontera pasan `Entero`, `Decimal`, `Texto` y `Booleano`: un `Texto` llega como `&str`, y un `Entero` se convierte al entero que pida la función (`usize`, `u32`...). Si no cabe, por ejemplo un negativo donde va un `usize`, el programa se detiene con un error en español. La versión es opcional; sin ella, cargo usa la más reciente.
 
 Un programa con crates se construye con cargo, que los descarga la primera vez; la carpeta del proyecto se conserva para que la siguiente compilación sea rápida. Si una firma no coincide con la del crate, el error lo dice y muestra el de Rust. Estos programas no se pueden traducir a Python.
+
+## Módulos para Python
+
+`culebra compilar --para python rapido.clb` crea `rapido.so` (`rapido.pyd` en Windows), un módulo nativo que Python importa como cualquier otro:
+
+```python
+import rapido
+print(rapido.primos_hasta(30))
+```
+
+Cada función del archivo se exporta con su nombre en español, siempre que sus tipos tengan equivalente en Python: `Entero`, `Decimal`, `Texto`, `Booleano`, `Lista`, `Diccionario` y `Opción` (que llega como el valor o `None`). Las demás se quedan fuera con un aviso. Un módulo no necesita `función principal`.
+
+Las listas y los diccionarios se copian al cruzar la frontera: si la función cambia una lista que recibió, Python no ve el cambio. Un error al ejecutar llega a Python como `RuntimeError` con el mensaje en español, y un argumento del tipo equivocado como `TypeError`.
+
+El módulo se construye con cargo y [PyO3](https://pyo3.rs), con la ABI estable de Python: sirve en Python 3.8 y posteriores. La primera compilación descarga PyO3.
 
 ## Paralelismo automático
 
