@@ -1,0 +1,41 @@
+# a[i] += v y a.campo += v sobre un parámetro: la función lo recibe prestado y el cambio se
+# ve afuera, como en Python.
+
+estructura Cuenta:
+    saldo: Entero
+    movimientos: Entero
+
+función depositar(cuenta: Cuenta, monto: Entero):
+    cuenta.saldo += monto
+    cuenta.movimientos += 1
+
+función sumar_a_todos(numeros: Lista[Entero], extra: Entero):
+    para i en rango(longitud(numeros)):
+        numeros[i] += extra
+
+función contar(conteos: Diccionario[Texto, Entero], palabra: Texto):
+    conteos[palabra] += 1
+
+función principal():
+    cuenta = Cuenta(100, 0)
+    depositar(cuenta, 50)
+    depositar(cuenta, 25)
+    imprimir(cuenta)
+
+    numeros = [1, 2, 3]
+    sumar_a_todos(numeros, 10)
+    imprimir(numeros)
+
+    # El valor cambia la lista mientras se actualiza: Python lee numeros[0] antes de sacar.
+    numeros[0] += numeros.sacar()
+    imprimir(numeros)
+
+    conteos = {"sol": 0}
+    contar(conteos, "sol")
+    contar(conteos, "sol")
+    imprimir(conteos)
+
+    # El objeto no es una variable: se actualiza el elemento de la lista.
+    cuentas = [Cuenta(1, 0), Cuenta(2, 0)]
+    cuentas[1].saldo += 40
+    imprimir(cuentas)
