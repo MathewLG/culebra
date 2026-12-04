@@ -8,7 +8,9 @@ pub mod error;
 pub mod formateador;
 pub mod generador;
 pub mod ir;
+pub mod json;
 pub mod lexico;
+pub mod lsp;
 pub mod paralelo;
 pub mod propiedad;
 pub mod proyecto;
@@ -64,6 +66,15 @@ impl Fuentes {
 /// nombre` busca `nombre.clb` en la misma carpeta). Todos se juntan en un solo programa; las
 /// líneas de cada archivo llevan su número (ver `LINEAS_POR_ARCHIVO`).
 pub fn cargar(ruta: &std::path::Path) -> (Fuentes, Result<ast::Programa, Error>) {
+    cargar_con(ruta, &|ruta| std::fs::read_to_string(ruta))
+}
+
+/// Como `cargar`, pero lee cada archivo con `leer`. El servidor de lenguaje lo usa para ver el
+/// texto que el editor tiene abierto aunque no esté guardado.
+pub fn cargar_con(
+    ruta: &std::path::Path,
+    leer: &dyn Fn(&std::path::Path) -> std::io::Result<String>,
+) -> (Fuentes, Result<ast::Programa, Error>) {
     let mut fuentes = Fuentes::default();
     let mut programa = ast::Programa {
         importaciones: Vec::new(),
@@ -75,13 +86,14 @@ pub fn cargar(ruta: &std::path::Path) -> (Fuentes, Result<ast::Programa, Error>)
         funciones: Vec::new(),
     };
     let mut en_curso = Vec::new();
-    let resultado = cargar_archivo(ruta, None, &mut fuentes, &mut programa, &mut en_curso);
+    let resultado = cargar_archivo(ruta, None, leer, &mut fuentes, &mut programa, &mut en_curso);
     (fuentes, resultado.map(|_| programa))
 }
 
 fn cargar_archivo(
     ruta: &std::path::Path,
     importado_en: Option<(String, Posicion)>,
+    leer: &dyn Fn(&std::path::Path) -> std::io::Result<String>,
     fuentes: &mut Fuentes,
     programa: &mut ast::Programa,
     en_curso: &mut Vec<std::path::PathBuf>,
@@ -112,7 +124,7 @@ fn cargar_archivo(
             "dos módulos no pueden importarse entre sí; mueve lo que comparten a un tercero",
         ));
     }
-    let texto = std::fs::read_to_string(ruta).map_err(|e| {
+    let texto = leer(ruta).map_err(|e| {
         let motivo = match e.kind() {
             std::io::ErrorKind::NotFound => "no existe".to_string(),
             _ => e.to_string(),
@@ -168,6 +180,7 @@ fn cargar_archivo(
         cargar_archivo(
             &ruta_modulo,
             Some((modulo.clone(), *posicion)),
+            leer,
             fuentes,
             programa,
             en_curso,
@@ -202,6 +215,12 @@ fn desplazar_token(token: &mut lexico::Token, indice: usize) {
             }
         }
     }
+}
+
+/// Revisa los tipos y nombres de un programa sin generar código; no exige `principal`, para
+/// poder revisar un módulo solo.
+pub fn revisar_programa(programa: &ast::Programa) -> Result<(), Error> {
+    semantico::revisar_modulo(programa).map(|_| ())
 }
 
 fn revisado(programa: &ast::Programa, exige_principal: bool) -> Result<ir::Programa, Error> {

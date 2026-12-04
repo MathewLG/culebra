@@ -1,0 +1,64 @@
+{
+  "name": "culebra",
+  "displayName": "Culebra",
+  "description": "Culebra, el lenguaje de programación en español: colores, errores mientras escribes, formato, ir a la definición y completado.",
+  "version": "0.2.0",
+  "publisher": "MathewLG",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MathewLG/culebra"
+  },
+  "engines": {
+    "vscode": "^1.82.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Formatters"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "languages": [
+      {
+        "id": "culebra",
+        "aliases": [
+          "Culebra"
+        ],
+        "extensions": [
+          ".clb"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "culebra",
+        "scopeName": "source.culebra",
+        "path": "./syntaxes/culebra.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "Culebra",
+      "properties": {
+        "culebra.ruta": {
+          "type": "string",
+          "default": "culebra",
+          "description": "El ejecutable de Culebra. Cámbialo si no está en el PATH."
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "^3.2.1",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.1.0"
+  },
+  "scripts": {
+    "probar": "node prueba.js",
+    "empaquetar": "vsce package"
+  }
+}

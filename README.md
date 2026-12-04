@@ -152,6 +152,12 @@ FALLÓ   prueba_vacio: la afirmación falló: el promedio de nada es cero
 
 **Crates en el manifiesto:** la sección `[crates]` de `culebra.toml` fija la versión de cada crate, y `usar rust::strsim` sin versión toma la de ahí. Las versiones exactas que elige cargo quedan en `culebra.lock`, para que el proyecto se construya igual en otra máquina.
 
+## Editor
+
+`editores/vscode` tiene la extensión de Visual Studio Code: colores para `.clb` y, a través de `culebra lsp`, los errores marcados mientras escribes, formato, ir a la definición (también en otro archivo), la firma al pasar el cursor y completado. Cómo instalarla está en [su README](editores/vscode/README.md).
+
+`culebra lsp` habla el protocolo de lenguaje (LSP) por la entrada y salida estándar, así que también sirve en Neovim, Helix, Zed o cualquier editor que lo soporte: configúralo para archivos `*.clb` con la orden `culebra lsp`.
+
 ## Biblioteca estándar
 
 Todo lo de esta sección da la misma salida compilado y traducido a Python.

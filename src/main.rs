@@ -18,11 +18,12 @@ Uso:
   culebra formatear --revisar <archivo.clb>... solo dice cuáles no están formateados
   culebra nuevo <nombre>                       crea un proyecto con culebra.toml
   culebra doctor                               revisa que estén Rust, cargo y Python
+  culebra lsp                                  servidor de lenguaje para editores (lo abre la extensión)
+  culebra --version                            muestra la versión
+  culebra ayuda                                muestra esta ayuda
 
 Dentro de un proyecto, correr, compilar, probar, ver-rust, explicar y estadisticas
 sin archivo usan src/principal.clb.
-  culebra --version                            muestra la versión
-  culebra ayuda                                muestra esta ayuda
 ";
 
 /// El proyecto del archivo que se compila, si tiene `culebra.toml`.
@@ -96,6 +97,9 @@ fn main() -> ExitCode {
                 .to_string(),
         ),
         ["doctor"] => Ok(doctor()),
+        ["lsp"] => culebra::lsp::servir(std::io::stdin().lock(), std::io::stdout().lock())
+            .map(|codigo| ExitCode::from(codigo as u8))
+            .map_err(|e| format!("error: el servidor de lenguaje se detuvo: {e}")),
         ["nuevo", nombre] => culebra::proyecto::crear(Path::new(nombre)).map(|_| {
             println!("Creé el proyecto {nombre}. Para empezar:\n\n  cd {nombre}\n  culebra correr\n  culebra probar");
             ExitCode::SUCCESS
