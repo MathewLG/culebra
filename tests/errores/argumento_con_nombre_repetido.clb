@@ -1,0 +1,6 @@
+estructura Punto:
+    x: Decimal
+    z: Decimal
+
+función principal():
+    p = Punto(1, x = 2)

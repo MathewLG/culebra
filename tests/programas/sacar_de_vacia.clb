@@ -1,0 +1,4 @@
+función principal():
+    imprimir("antes")
+    l = Lista[Entero]()
+    imprimir(l.sacar())

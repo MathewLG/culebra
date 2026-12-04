@@ -1,0 +1,3 @@
+función principal():
+    numeros = []
+    numeros.agregar(1)

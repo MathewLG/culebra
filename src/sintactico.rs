@@ -1,25 +1,29 @@
 //! Análisis sintáctico: convierte los tokens en el árbol del programa.
 //!
 //! ```text
-//! programa   = { función }
+//! programa   = { función | estructura }
+//! estructura = "estructura" NOMBRE ":" NuevaLinea Indentar { NOMBRE ":" TIPO NuevaLinea } Desindentar
 //! función    = "función" NOMBRE "(" [ parámetro { "," parámetro } ] ")" [ "->" TIPO ] ":" bloque
 //! parámetro  = NOMBRE ":" TIPO
+//! TIPO       = NOMBRE [ "[" TIPO { "," TIPO } "]" ]
 //! bloque     = NuevaLinea Indentar { sentencia } Desindentar
 //! sentencia  = "si" expresión ":" bloque { "sino" "si" expresión ":" bloque } [ "sino" ":" bloque ]
 //!            | "mientras" expresión ":" bloque
 //!            | "para" NOMBRE "en" expresión ":" bloque
 //!            | "regresa" [ expresión ] NuevaLinea
 //!            | "romper" NuevaLinea | "continuar" NuevaLinea
-//!            | NOMBRE ( "=" | "+=" | "-=" | "*=" | "/=" ) expresión NuevaLinea
+//!            | destino ( "=" | "+=" | "-=" | "*=" | "/=" | "//=" | "%=" ) expresión NuevaLinea
 //!            | expresión NuevaLinea
+//! destino    = NOMBRE | expresión "[" expresión "]" | expresión "." NOMBRE
 //! ```
 //!
-//! Las expresiones siguen esta precedencia, de menor a mayor: `o`, `y`, `no`, comparaciones,
-//! `+ -`, `* / // %`, el signo `-` y por último los valores, llamadas y paréntesis.
+//! Las expresiones siguen esta precedencia, de menor a mayor: `o`, `y`, `no`, comparaciones
+//! (incluidas `en` y `no en`), `+ -`, `* / // %`, el signo `-`, y por último los valores con
+//! sus sufijos: llamadas, `.campo`, `.método(...)` e índices `[i]`.
 
 use crate::ast::{
-    Expresion, Funcion, OperadorBinario, OperadorUnario, Parametro, ParteTexto, Programa,
-    Sentencia, TipoEscrito,
+    Argumento, Destino, Estructura, Expresion, Funcion, OperadorBinario, OperadorUnario, Parametro,
+    ParteTexto, Programa, Sentencia, TipoEscrito,
 };
 use crate::error::{Error, Posicion};
 use crate::lexico::{self, Tipo, Token};
@@ -37,11 +41,13 @@ struct Analizador<'a> {
 impl Analizador<'_> {
     fn programa(&mut self) -> Result<Programa, Error> {
         let mut funciones = Vec::new();
+        let mut estructuras = Vec::new();
         loop {
             match self.ver().tipo {
                 Tipo::Fin => break,
                 Tipo::NuevaLinea => self.avanzar(),
                 Tipo::Funcion => funciones.push(self.funcion()?),
+                Tipo::Estructura => estructuras.push(self.estructura()?),
                 _ => {
                     return Err(Error::nuevo(
                         format!("esperaba una función y encontré {}", describir(&self.ver().tipo)),
@@ -51,7 +57,37 @@ impl Analizador<'_> {
                 }
             }
         }
-        Ok(Programa { funciones })
+        Ok(Programa {
+            estructuras,
+            funciones,
+        })
+    }
+
+    fn estructura(&mut self) -> Result<Estructura, Error> {
+        let posicion = self.ver().posicion;
+        self.esperar(Tipo::Estructura, "la palabra estructura")?;
+        let nombre = self.nombre("el nombre de la estructura")?;
+        self.esperar(Tipo::DosPuntos, "':' después del nombre de la estructura")?;
+        self.esperar(Tipo::NuevaLinea, "un salto de línea después de ':'")?;
+        if self.ver().tipo != Tipo::Indentar {
+            return Err(Error::nuevo(
+                format!("la estructura '{nombre}' no tiene campos"),
+                self.ver().posicion,
+            )
+            .con_ayuda("escribe cada campo en su propia línea, con sangría: nombre: Texto"));
+        }
+        self.avanzar();
+        let mut campos = Vec::new();
+        while !matches!(self.ver().tipo, Tipo::Desindentar | Tipo::Fin) {
+            campos.push(self.parametro("campo")?);
+            self.esperar(Tipo::NuevaLinea, "el fin de la línea del campo")?;
+        }
+        self.esperar(Tipo::Desindentar, "el fin de la estructura")?;
+        Ok(Estructura {
+            nombre,
+            campos,
+            posicion,
+        })
     }
 
     fn funcion(&mut self) -> Result<Funcion, Error> {
@@ -61,10 +97,10 @@ impl Analizador<'_> {
         self.esperar(Tipo::ParenIzq, "'(' después del nombre de la función")?;
         let mut parametros = Vec::new();
         if self.ver().tipo != Tipo::ParenDer {
-            parametros.push(self.parametro()?);
+            parametros.push(self.parametro("parámetro")?);
             while self.ver().tipo == Tipo::Coma {
                 self.avanzar();
-                parametros.push(self.parametro()?);
+                parametros.push(self.parametro("parámetro")?);
             }
         }
         self.esperar(Tipo::ParenDer, "')' para cerrar los parámetros")?;
@@ -85,12 +121,13 @@ impl Analizador<'_> {
         })
     }
 
-    fn parametro(&mut self) -> Result<Parametro, Error> {
+    /// Un nombre con su tipo: un parámetro de función o un campo de estructura (`que`).
+    fn parametro(&mut self, que: &str) -> Result<Parametro, Error> {
         let posicion = self.ver().posicion;
-        let nombre = self.nombre("el nombre del parámetro")?;
+        let nombre = self.nombre(&format!("el nombre del {que}"))?;
         if self.ver().tipo != Tipo::DosPuntos {
             return Err(Error::nuevo(
-                format!("al parámetro '{nombre}' le falta su tipo"),
+                format!("al {que} '{nombre}' le falta su tipo"),
                 self.ver().posicion,
             )
             .con_ayuda(format!(
@@ -109,7 +146,27 @@ impl Analizador<'_> {
     fn tipo_escrito(&mut self) -> Result<TipoEscrito, Error> {
         let posicion = self.ver().posicion;
         let nombre = self.nombre("un tipo, como Entero o Texto")?;
-        Ok(TipoEscrito { nombre, posicion })
+        let argumentos = self.argumentos_de_tipo()?;
+        Ok(TipoEscrito {
+            nombre,
+            argumentos,
+            posicion,
+        })
+    }
+
+    /// Los tipos entre corchetes de `Lista[Entero]`, si los hay.
+    fn argumentos_de_tipo(&mut self) -> Result<Vec<TipoEscrito>, Error> {
+        let mut argumentos = Vec::new();
+        if self.ver().tipo == Tipo::CorcheteIzq {
+            self.avanzar();
+            argumentos.push(self.tipo_escrito()?);
+            while self.ver().tipo == Tipo::Coma {
+                self.avanzar();
+                argumentos.push(self.tipo_escrito()?);
+            }
+            self.esperar(Tipo::CorcheteDer, "']' para cerrar los tipos")?;
+        }
+        Ok(argumentos)
     }
 
     fn bloque(&mut self, de_que: &str) -> Result<Vec<Sentencia>, Error> {
@@ -201,8 +258,9 @@ impl Analizador<'_> {
                 self.fin_de_linea()?;
                 Ok(Sentencia::Continuar(posicion))
             }
-            Tipo::Identificador(nombre) => {
-                let operador = match self.ver_siguiente().tipo {
+            _ => {
+                let expresion = self.expresion()?;
+                let operador = match self.ver().tipo {
                     Tipo::Asignar => Some(None),
                     Tipo::MasIgual => Some(Some(OperadorBinario::Suma)),
                     Tipo::MenosIgual => Some(Some(OperadorBinario::Resta)),
@@ -212,26 +270,21 @@ impl Analizador<'_> {
                     Tipo::ResiduoIgual => Some(Some(OperadorBinario::Residuo)),
                     _ => None,
                 };
-                if let Some(operador) = operador {
-                    self.avanzar();
-                    self.avanzar();
-                    let valor = self.expresion()?;
+                let Some(operador) = operador else {
                     self.fin_de_linea()?;
-                    return Ok(Sentencia::Asignacion {
-                        nombre,
-                        operador,
-                        valor,
-                        posicion,
-                    });
-                }
-                let expresion = self.expresion()?;
+                    return Ok(Sentencia::Expresion(expresion));
+                };
+                let posicion_operador = self.ver().posicion;
+                let destino = destino(expresion, posicion_operador)?;
+                self.avanzar();
+                let valor = self.expresion()?;
                 self.fin_de_linea()?;
-                Ok(Sentencia::Expresion(expresion))
-            }
-            _ => {
-                let expresion = self.expresion()?;
-                self.fin_de_linea()?;
-                Ok(Sentencia::Expresion(expresion))
+                Ok(Sentencia::Asignacion {
+                    destino,
+                    operador,
+                    valor,
+                    posicion,
+                })
             }
         }
     }
@@ -318,13 +371,16 @@ impl Analizador<'_> {
 
     fn comparacion(&mut self) -> Result<Expresion, Error> {
         let izquierda = self.suma()?;
-        let Some(operador) = operador_comparacion(&self.ver().tipo) else {
+        let Some(operador) = self.operador_comparacion() else {
             return Ok(izquierda);
         };
         let posicion = self.ver().posicion;
         self.avanzar();
+        if operador == OperadorBinario::NoEn {
+            self.avanzar();
+        }
         let derecha = self.suma()?;
-        if operador_comparacion(&self.ver().tipo).is_some() {
+        if self.operador_comparacion().is_some() {
             return Err(
                 Error::nuevo("no se pueden encadenar comparaciones", self.ver().posicion)
                     .con_ayuda("únelas con y, por ejemplo: a < b y b < c"),
@@ -376,7 +432,78 @@ impl Analizador<'_> {
                 posicion,
             });
         }
-        self.primario()
+        self.sufijos()
+    }
+
+    /// Un valor seguido de `.campo`, `.método(...)` o `[índice]`, en cualquier orden.
+    fn sufijos(&mut self) -> Result<Expresion, Error> {
+        let mut expresion = self.primario()?;
+        loop {
+            match self.ver().tipo {
+                Tipo::Punto => {
+                    self.avanzar();
+                    let posicion = self.ver().posicion;
+                    let nombre = self.nombre("el nombre de un campo o método después del punto")?;
+                    if self.ver().tipo == Tipo::ParenIzq {
+                        let argumentos = self.argumentos()?;
+                        expresion = Expresion::Metodo {
+                            objeto: Box::new(expresion),
+                            nombre,
+                            argumentos,
+                            posicion,
+                        };
+                    } else {
+                        expresion = Expresion::Campo {
+                            objeto: Box::new(expresion),
+                            nombre,
+                            posicion,
+                        };
+                    }
+                }
+                Tipo::CorcheteIzq => {
+                    let posicion = self.ver().posicion;
+                    self.avanzar();
+                    let indice = self.expresion()?;
+                    self.esperar(Tipo::CorcheteDer, "']' para cerrar el índice")?;
+                    expresion = Expresion::Indice {
+                        objeto: Box::new(expresion),
+                        indice: Box::new(indice),
+                        posicion,
+                    };
+                }
+                _ => return Ok(expresion),
+            }
+        }
+    }
+
+    /// `( [argumento { "," argumento }] )`, donde cada argumento puede llevar nombre.
+    fn argumentos(&mut self) -> Result<Vec<Argumento>, Error> {
+        self.esperar(Tipo::ParenIzq, "'('")?;
+        let mut argumentos = Vec::new();
+        while self.ver().tipo != Tipo::ParenDer {
+            let posicion = self.ver().posicion;
+            let nombre = match (&self.ver().tipo, &self.ver_siguiente().tipo) {
+                (Tipo::Identificador(nombre), Tipo::Asignar) => {
+                    let nombre = nombre.clone();
+                    self.avanzar();
+                    self.avanzar();
+                    Some(nombre)
+                }
+                _ => None,
+            };
+            let valor = self.expresion()?;
+            argumentos.push(Argumento {
+                nombre,
+                valor,
+                posicion,
+            });
+            if self.ver().tipo != Tipo::Coma {
+                break;
+            }
+            self.avanzar();
+        }
+        self.esperar(Tipo::ParenDer, "')' para cerrar la llamada")?;
+        Ok(argumentos)
     }
 
     fn primario(&mut self) -> Result<Expresion, Error> {
@@ -412,23 +539,46 @@ impl Analizador<'_> {
                 Ok(Expresion::Texto { partes, posicion })
             }
             Tipo::Identificador(nombre) => {
+                if es_tipo_generico(&nombre) && self.ver_siguiente().tipo == Tipo::CorcheteIzq {
+                    let tipo = self.tipo_escrito()?;
+                    if self.ver().tipo != Tipo::ParenIzq {
+                        return Err(Error::nuevo(
+                            format!("esperaba '(' para crear un {}", tipo.nombre),
+                            self.ver().posicion,
+                        )
+                        .con_ayuda("por ejemplo: numeros = Lista[Entero]()"));
+                    }
+                    let argumentos = self.argumentos()?;
+                    return Ok(Expresion::Construir {
+                        tipo,
+                        argumentos,
+                        posicion,
+                    });
+                }
                 self.avanzar();
                 if self.ver().tipo != Tipo::ParenIzq {
                     return Ok(Expresion::Variable { nombre, posicion });
                 }
-                self.avanzar();
-                let mut argumentos = Vec::new();
-                if self.ver().tipo != Tipo::ParenDer {
-                    argumentos.push(self.expresion()?);
-                    while self.ver().tipo == Tipo::Coma {
-                        self.avanzar();
-                        argumentos.push(self.expresion()?);
-                    }
-                }
-                self.esperar(Tipo::ParenDer, "')' para cerrar la llamada")?;
+                let argumentos = self.argumentos()?;
                 Ok(Expresion::Llamada {
                     nombre,
                     argumentos,
+                    posicion,
+                })
+            }
+            Tipo::CorcheteIzq => {
+                self.avanzar();
+                let mut elementos = Vec::new();
+                while self.ver().tipo != Tipo::CorcheteDer {
+                    elementos.push(self.expresion()?);
+                    if self.ver().tipo != Tipo::Coma {
+                        break;
+                    }
+                    self.avanzar();
+                }
+                self.esperar(Tipo::CorcheteDer, "']' para cerrar la lista")?;
+                Ok(Expresion::Lista {
+                    elementos,
                     posicion,
                 })
             }
@@ -443,6 +593,20 @@ impl Analizador<'_> {
                 posicion,
             )),
         }
+    }
+
+    fn operador_comparacion(&self) -> Option<OperadorBinario> {
+        Some(match self.ver().tipo {
+            Tipo::Igual => OperadorBinario::Igual,
+            Tipo::Distinto => OperadorBinario::Distinto,
+            Tipo::Menor => OperadorBinario::Menor,
+            Tipo::MenorIgual => OperadorBinario::MenorIgual,
+            Tipo::Mayor => OperadorBinario::Mayor,
+            Tipo::MayorIgual => OperadorBinario::MayorIgual,
+            Tipo::En => OperadorBinario::En,
+            Tipo::No if self.ver_siguiente().tipo == Tipo::En => OperadorBinario::NoEn,
+            _ => return None,
+        })
     }
 
     fn nombre(&mut self, que: &str) -> Result<String, Error> {
@@ -535,16 +699,30 @@ fn binaria(
     }
 }
 
-fn operador_comparacion(tipo: &Tipo) -> Option<OperadorBinario> {
-    Some(match tipo {
-        Tipo::Igual => OperadorBinario::Igual,
-        Tipo::Distinto => OperadorBinario::Distinto,
-        Tipo::Menor => OperadorBinario::Menor,
-        Tipo::MenorIgual => OperadorBinario::MenorIgual,
-        Tipo::Mayor => OperadorBinario::Mayor,
-        Tipo::MayorIgual => OperadorBinario::MayorIgual,
-        _ => return None,
-    })
+/// Convierte la expresión a la izquierda de un `=` en el lugar donde se guarda el valor.
+fn destino(expresion: Expresion, posicion: Posicion) -> Result<Destino, Error> {
+    match expresion {
+        Expresion::Variable { nombre, .. } => Ok(Destino::Variable(nombre)),
+        Expresion::Indice { objeto, indice, .. } => Ok(Destino::Indice {
+            objeto: *objeto,
+            indice: *indice,
+        }),
+        Expresion::Campo { objeto, nombre, .. } => Ok(Destino::Campo {
+            objeto: *objeto,
+            campo: nombre,
+        }),
+        _ => Err(Error::nuevo("aquí no se puede asignar", posicion).con_ayuda(
+            "se asigna a una variable (x = 1), a un elemento (lista[0] = 1) o a un campo (p.x = 1); para comparar usa ==",
+        )),
+    }
+}
+
+/// Los tipos que se escriben con argumentos entre corchetes y se pueden construir vacíos.
+fn es_tipo_generico(nombre: &str) -> bool {
+    matches!(
+        nombre,
+        "Lista" | "Diccionario" | "Opción" | "Opcion" | "Resultado"
+    )
 }
 
 fn palabra_reservada(tipo: &Tipo) -> bool {
@@ -559,6 +737,7 @@ fn palabra_reservada(tipo: &Tipo) -> bool {
             | Tipo::En
             | Tipo::Romper
             | Tipo::Continuar
+            | Tipo::Estructura
             | Tipo::Verdadero
             | Tipo::Falso
             | Tipo::Y
@@ -581,6 +760,7 @@ fn describir(tipo: &Tipo) -> String {
         Tipo::En => "la palabra en",
         Tipo::Romper => "la palabra romper",
         Tipo::Continuar => "la palabra continuar",
+        Tipo::Estructura => "la palabra estructura",
         Tipo::Verdadero => "la palabra verdadero",
         Tipo::Falso => "la palabra falso",
         Tipo::Y => "la palabra y",
@@ -589,6 +769,9 @@ fn describir(tipo: &Tipo) -> String {
         Tipo::Texto(_) => "un texto",
         Tipo::ParenIzq => "'('",
         Tipo::ParenDer => "')'",
+        Tipo::CorcheteIzq => "'['",
+        Tipo::CorcheteDer => "']'",
+        Tipo::Punto => "'.'",
         Tipo::DosPuntos => "':'",
         Tipo::Coma => "','",
         Tipo::Flecha => "'->'",
@@ -675,11 +858,104 @@ mod pruebas {
             Expresion::Llamada {
                 nombre, argumentos, ..
             } => {
-                let argumentos: Vec<_> = argumentos.iter().map(forma).collect();
-                format!("{nombre}({})", argumentos.join(", "))
+                format!("{nombre}({})", argumentos_forma(argumentos))
+            }
+            Expresion::Metodo {
+                objeto,
+                nombre,
+                argumentos,
+                ..
+            } => format!(
+                "{}.{nombre}({})",
+                forma(objeto),
+                argumentos_forma(argumentos)
+            ),
+            Expresion::Campo { objeto, nombre, .. } => format!("{}.{nombre}", forma(objeto)),
+            Expresion::Indice { objeto, indice, .. } => {
+                format!("{}[{}]", forma(objeto), forma(indice))
+            }
+            Expresion::Lista { elementos, .. } => {
+                let elementos: Vec<_> = elementos.iter().map(forma).collect();
+                format!("[{}]", elementos.join(", "))
             }
             otra => format!("{otra:?}"),
         }
+    }
+
+    fn argumentos_forma(argumentos: &[Argumento]) -> String {
+        let partes: Vec<String> = argumentos
+            .iter()
+            .map(|argumento| match &argumento.nombre {
+                Some(nombre) => format!("{nombre}={}", forma(&argumento.valor)),
+                None => forma(&argumento.valor),
+            })
+            .collect();
+        partes.join(", ")
+    }
+
+    #[test]
+    fn sufijos_encadenados() {
+        assert_eq!(
+            forma(&expresion("a.b[0].c(1, x=2).d")),
+            "a.b[0].c(1, x=2).d"
+        );
+        assert_eq!(
+            forma(&expresion("-a[0] * [1, 2][1]")),
+            "((-a[0]) * [1, 2][1])"
+        );
+    }
+
+    #[test]
+    fn en_y_no_en_son_comparaciones() {
+        assert_eq!(
+            forma(&expresion("x + 1 en l y z no en m")),
+            "(((x + 1) en l) y (z no en m))"
+        );
+    }
+
+    #[test]
+    fn constructor_de_lista_vacia() {
+        let Expresion::Construir { tipo, .. } = expresion("Lista[Lista[Texto]]()") else {
+            panic!("esperaba un constructor");
+        };
+        assert_eq!(tipo.nombre, "Lista");
+        assert_eq!(tipo.argumentos[0].argumentos[0].nombre, "Texto");
+    }
+
+    #[test]
+    fn asignar_a_elementos_y_campos() {
+        let programa = programa("función principal():\n    l[0] += 1\n    p.x = 2\n").unwrap();
+        let cuerpo = &programa.funciones[0].cuerpo;
+        assert!(matches!(
+            &cuerpo[0],
+            Sentencia::Asignacion {
+                destino: Destino::Indice { .. },
+                operador: Some(OperadorBinario::Suma),
+                ..
+            }
+        ));
+        assert!(
+            matches!(&cuerpo[1], Sentencia::Asignacion { destino: Destino::Campo { campo, .. }, .. } if campo == "x")
+        );
+    }
+
+    #[test]
+    fn no_se_asigna_a_una_llamada() {
+        let error = programa("función principal():\n    f() = 2\n").unwrap_err();
+        assert_eq!(error.mensaje, "aquí no se puede asignar");
+    }
+
+    #[test]
+    fn estructura_con_campos() {
+        let programa = programa(
+            "estructura Punto:\n    x: Decimal\n    etiquetas: Lista[Texto]\nfunción principal():\n    regresa\n",
+        )
+        .unwrap();
+        assert_eq!(programa.estructuras[0].nombre, "Punto");
+        assert_eq!(
+            programa.estructuras[0].campos[1].tipo.argumentos[0].nombre,
+            "Texto"
+        );
     }
 
     #[test]

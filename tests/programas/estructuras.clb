@@ -1,0 +1,46 @@
+estructura Punto:
+    x: Decimal
+    z: Decimal
+
+estructura Alumno:
+    nombre: Texto
+    calificaciones: Lista[Entero]
+    tutor: Lista[Alumno]
+
+función promedio(a: Alumno) -> Decimal:
+    total = 0
+    para c en a.calificaciones:
+        total += c
+    regresa total / longitud(a.calificaciones)
+
+función mover(p: Punto, dx: Decimal):
+    p.x += dx
+
+función distancia2(a: Punto, b: Punto) -> Decimal:
+    regresa (a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z)
+
+función principal():
+    p = Punto(1, 2.5)
+    imprimir(p, p.x, p.z)
+    mover(p, 0.5)
+    imprimir(p)
+    q = Punto(z = 0, x = 3)
+    imprimir(q, distancia2(p, q))
+    imprimir(p == Punto(1.5, 2.5), p == q, p != q)
+
+    # Una estructura se comparte, como un objeto de Python.
+    mismo = p
+    mismo.z = -1
+    imprimir(p)
+
+    ana = Alumno("Ana", [9, 8, 10], Lista[Alumno]())
+    beto = Alumno(nombre = "Beto", calificaciones = [7], tutor = [ana])
+    beto.calificaciones.agregar(9)
+    beto.calificaciones[0] += 1
+    imprimir(ana)
+    imprimir(beto.nombre, beto.calificaciones, promedio(beto), beto.tutor[0].nombre)
+    grupo = [ana, beto]
+    para alumno en grupo:
+        imprimir("{alumno.nombre}: {promedio(alumno)}")
+    grupo[1].nombre = "Roberto"
+    imprimir(beto.nombre)

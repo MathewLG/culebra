@@ -1,0 +1,6 @@
+error: Lista[Entero] no tiene el método 'push'
+ --> tests/errores/metodo_inexistente.clb:3:13
+  |
+3 |     numeros.push(4)
+  |             ^
+  = ayuda: los métodos disponibles son: agregar, sacar, insertar, ordenar, invertir, limpiar, copiar, posicion, contar

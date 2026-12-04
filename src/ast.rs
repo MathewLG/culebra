@@ -4,7 +4,16 @@ use crate::error::Posicion;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Programa {
+    pub estructuras: Vec<Estructura>,
     pub funciones: Vec<Funcion>,
+}
+
+/// `estructura Nombre:` con sus campos, cada uno con su tipo.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Estructura {
+    pub nombre: String,
+    pub campos: Vec<Parametro>,
+    pub posicion: Posicion,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -23,19 +32,44 @@ pub struct Parametro {
     pub posicion: Posicion,
 }
 
-/// Un nombre de tipo tal como aparece en el código, por ejemplo `Entero`.
+/// Un tipo tal como aparece en el código, por ejemplo `Entero` o `Lista[Texto]`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TipoEscrito {
     pub nombre: String,
+    pub argumentos: Vec<TipoEscrito>,
+    pub posicion: Posicion,
+}
+
+/// A dónde va el valor de una asignación.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Destino {
+    Variable(String),
+    /// `lista[indice] = valor`
+    Indice {
+        objeto: Expresion,
+        indice: Expresion,
+    },
+    /// `objeto.campo = valor`
+    Campo {
+        objeto: Expresion,
+        campo: String,
+    },
+}
+
+/// Un argumento de una llamada; `nombre` existe cuando se escribe `nombre = valor`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Argumento {
+    pub nombre: Option<String>,
+    pub valor: Expresion,
     pub posicion: Posicion,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Sentencia {
     Expresion(Expresion),
-    /// `nombre = valor`, o `nombre += valor` cuando `operador` existe.
+    /// `destino = valor`, o `destino += valor` cuando `operador` existe.
     Asignacion {
-        nombre: String,
+        destino: Destino,
         operador: Option<OperadorBinario>,
         valor: Expresion,
         posicion: Posicion,
@@ -104,7 +138,37 @@ pub enum Expresion {
     },
     Llamada {
         nombre: String,
-        argumentos: Vec<Expresion>,
+        argumentos: Vec<Argumento>,
+        posicion: Posicion,
+    },
+    /// `objeto.nombre(argumentos)`
+    Metodo {
+        objeto: Box<Expresion>,
+        nombre: String,
+        argumentos: Vec<Argumento>,
+        posicion: Posicion,
+    },
+    /// `objeto.nombre`
+    Campo {
+        objeto: Box<Expresion>,
+        nombre: String,
+        posicion: Posicion,
+    },
+    /// `objeto[indice]`
+    Indice {
+        objeto: Box<Expresion>,
+        indice: Box<Expresion>,
+        posicion: Posicion,
+    },
+    /// `[a, b, c]`
+    Lista {
+        elementos: Vec<Expresion>,
+        posicion: Posicion,
+    },
+    /// Un tipo con argumentos usado como constructor: `Lista[Entero]()`.
+    Construir {
+        tipo: TipoEscrito,
+        argumentos: Vec<Argumento>,
         posicion: Posicion,
     },
     Binaria {
@@ -129,6 +193,11 @@ impl Expresion {
             | Expresion::Booleano { posicion, .. }
             | Expresion::Variable { posicion, .. }
             | Expresion::Llamada { posicion, .. }
+            | Expresion::Metodo { posicion, .. }
+            | Expresion::Campo { posicion, .. }
+            | Expresion::Indice { posicion, .. }
+            | Expresion::Lista { posicion, .. }
+            | Expresion::Construir { posicion, .. }
             | Expresion::Binaria { posicion, .. }
             | Expresion::Unaria { posicion, .. } => *posicion,
         }
@@ -157,6 +226,10 @@ pub enum OperadorBinario {
     MayorIgual,
     Y,
     O,
+    /// `x en coleccion`
+    En,
+    /// `x no en coleccion`
+    NoEn,
 }
 
 impl OperadorBinario {
@@ -176,6 +249,8 @@ impl OperadorBinario {
             OperadorBinario::MayorIgual => ">=",
             OperadorBinario::Y => "y",
             OperadorBinario::O => "o",
+            OperadorBinario::En => "en",
+            OperadorBinario::NoEn => "no en",
         }
     }
 
@@ -188,6 +263,8 @@ impl OperadorBinario {
                 | OperadorBinario::MenorIgual
                 | OperadorBinario::Mayor
                 | OperadorBinario::MayorIgual
+                | OperadorBinario::En
+                | OperadorBinario::NoEn
         )
     }
 }

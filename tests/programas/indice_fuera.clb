@@ -1,0 +1,4 @@
+función principal():
+    imprimir("antes")
+    l = [1, 2, 3]
+    imprimir(l[3])

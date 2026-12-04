@@ -1,0 +1,10 @@
+[El Ñandú corre RÁPIDO]
+  el ñandú corre rápido     EL ÑANDÚ CORRE RÁPIDO  
+['El', 'Ñandú', 'corre', 'RÁPIDO'] 4
+['a', 'b', '', 'c']
+El-Ñandú-corre-RÁPIDO xy
+bANANa -a-b-c-
+verdadero verdadero falso
+3 -1 3 4
+verdadero verdadero
+L
