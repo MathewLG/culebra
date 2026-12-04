@@ -26,7 +26,7 @@ const INTEGRADAS: [&str; 11] = [
 ];
 
 /// Nombres de tipos que no se pueden usar para una estructura.
-const TIPOS_INTEGRADOS: [&str; 10] = [
+const TIPOS_INTEGRADOS: [&str; 11] = [
     "Entero",
     "Decimal",
     "Texto",
@@ -37,6 +37,7 @@ const TIPOS_INTEGRADOS: [&str; 10] = [
     "Opción",
     "Opcion",
     "Resultado",
+    "Tupla",
 ];
 
 type Campos = Vec<(String, Tipo)>;
@@ -518,7 +519,89 @@ impl Revisor<'_> {
         &mut self,
         sentencias: &[ast::Sentencia],
     ) -> Result<Vec<ir::Sentencia>, Error> {
-        sentencias.iter().map(|s| self.sentencia(s)).collect()
+        let mut revisadas = Vec::new();
+        for sentencia in sentencias {
+            match sentencia {
+                ast::Sentencia::Desempacar {
+                    nombres,
+                    valor,
+                    posicion,
+                } => revisadas.extend(self.desempacar(nombres, valor, *posicion)?),
+                otra => revisadas.push(self.sentencia(otra)?),
+            }
+        }
+        Ok(revisadas)
+    }
+
+    /// `a, b = valor` se vuelve `tupla·L·C = valor`, `a = tupla·L·C[0]`, `b = tupla·L·C[1]`,
+    /// así que `a, b = b, a` intercambia como en Python. El punto medio no se puede escribir
+    /// en Culebra, así que la variable de en medio no choca con ninguna del programa.
+    fn desempacar(
+        &mut self,
+        nombres: &[String],
+        valor: &ast::Expresion,
+        posicion: Posicion,
+    ) -> Result<Vec<ir::Sentencia>, Error> {
+        let valor_ir = self.valor(valor)?;
+        let Tipo::Tupla(elementos) = &valor_ir.tipo else {
+            return Err(Error::nuevo(
+                format!(
+                    "para repartir un valor en {} variables tiene que ser una tupla, y es {}",
+                    nombres.len(),
+                    valor_ir.tipo.nombre()
+                ),
+                valor.posicion(),
+            ));
+        };
+        if elementos.len() != nombres.len() {
+            return Err(Error::nuevo(
+                format!(
+                    "la tupla tiene {} elementos y hay {} variables",
+                    elementos.len(),
+                    nombres.len()
+                ),
+                posicion,
+            )
+            .con_ayuda("escribe una variable por elemento; usa _ para los que no necesitas"));
+        }
+        for (i, nombre) in nombres.iter().enumerate() {
+            if nombre != "_" && nombres[..i].contains(nombre) {
+                return Err(Error::nuevo(
+                    format!("'{nombre}' aparece dos veces"),
+                    posicion,
+                ));
+            }
+        }
+        let intermedia = format!("tupla·{}·{}", posicion.linea, posicion.columna);
+        self.declarar(&intermedia, valor_ir.tipo.clone());
+        let linea = posicion.linea;
+        let mut sentencias = vec![ir::Sentencia {
+            linea,
+            forma: FormaSentencia::Declarar {
+                nombre: intermedia.clone(),
+                tipo: valor_ir.tipo.clone(),
+                valor: valor_ir,
+            },
+        }];
+        for (indice, nombre) in nombres.iter().enumerate() {
+            if nombre == "_" {
+                continue;
+            }
+            let elemento = ast::Expresion::Indice {
+                objeto: Box::new(ast::Expresion::Variable {
+                    nombre: intermedia.clone(),
+                    posicion,
+                }),
+                indice: Box::new(ast::Expresion::Entero {
+                    valor: indice as i64,
+                    posicion,
+                }),
+                posicion,
+            };
+            let forma = self.asignacion(nombre, None, None, &elemento, posicion)?;
+            sentencias.push(ir::Sentencia { linea, forma });
+        }
+        Ok(sentencias)
     }
 
     /// Un bloque de ciclo con sus variables ya declaradas.
@@ -777,6 +860,9 @@ impl Revisor<'_> {
     fn sentencia(&mut self, sentencia: &ast::Sentencia) -> Result<ir::Sentencia, Error> {
         let linea = sentencia.posicion().linea;
         let forma = match sentencia {
+            ast::Sentencia::Desempacar { .. } => {
+                unreachable!("bloque_sin_ambito reparte las tuplas en varias sentencias")
+            }
             ast::Sentencia::Expresion(expresion) => {
                 if !matches!(
                     expresion,
@@ -1503,6 +1589,50 @@ impl Revisor<'_> {
             }
             ast::Expresion::Indice { objeto, indice, .. } => {
                 let objeto_ir = self.valor(objeto)?;
+                if let Tipo::Tupla(elementos) = &objeto_ir.tipo {
+                    let escrito = match &**indice {
+                        ast::Expresion::Entero { valor, .. } => Some(*valor),
+                        ast::Expresion::Unaria {
+                            operador: ast::OperadorUnario::Negativo,
+                            operando,
+                            ..
+                        } => match &**operando {
+                            ast::Expresion::Entero { valor, .. } => Some(-*valor),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    let Some(escrito) = escrito else {
+                        return Err(Error::nuevo(
+                            "el índice de una tupla tiene que ser un número escrito, como t[0]",
+                            indice.posicion(),
+                        )
+                        .con_ayuda("cada elemento de una tupla puede tener otro tipo, así que Culebra necesita saber cuál lees; para recorrer valores usa una Lista"));
+                    };
+                    let largo = elementos.len() as i64;
+                    let real = if escrito < 0 {
+                        escrito + largo
+                    } else {
+                        escrito
+                    };
+                    if !(0..largo).contains(&real) {
+                        return Err(Error::nuevo(
+                            format!(
+                                "la tupla tiene {largo} elemento{} y el índice {escrito} queda fuera",
+                                if largo == 1 { "" } else { "s" }
+                            ),
+                            indice.posicion(),
+                        ));
+                    }
+                    let real = real as usize;
+                    return Ok(ir::Expresion {
+                        tipo: elementos[real].clone(),
+                        forma: FormaExpresion::ElementoTupla {
+                            tupla: Box::new(objeto_ir),
+                            indice: real,
+                        },
+                    });
+                }
                 let (tipo, indice) = match &objeto_ir.tipo {
                     Tipo::Lista(elemento) => ((**elemento).clone(), self.indice(indice)?),
                     Tipo::Texto => (Tipo::Texto, self.indice(indice)?),
@@ -1522,6 +1652,27 @@ impl Revisor<'_> {
                         objeto: Box::new(objeto_ir),
                         indice: Box::new(indice),
                     },
+                )
+            }
+            ast::Expresion::Tupla { elementos, .. } => {
+                let esperados = match esperado {
+                    Some(Tipo::Tupla(tipos)) if tipos.len() == elementos.len() => {
+                        tipos.iter().map(Some).collect()
+                    }
+                    _ => vec![None; elementos.len()],
+                };
+                let mut valores = Vec::new();
+                for (elemento, esperado) in elementos.iter().zip(esperados) {
+                    let valor = self.valor_con(elemento, esperado)?;
+                    let valor = match esperado {
+                        Some(tipo) => convertir(valor, tipo).unwrap_or_else(|valor| valor),
+                        None => valor,
+                    };
+                    valores.push(valor);
+                }
+                (
+                    Tipo::Tupla(valores.iter().map(|v| v.tipo.clone()).collect()),
+                    FormaExpresion::Tupla(valores),
                 )
             }
             ast::Expresion::Lista {
@@ -2389,10 +2540,7 @@ impl Revisor<'_> {
                     ("sacar", _) => (vec![], elemento.clone()),
                     ("insertar", _) => (vec![&entero, elemento], Tipo::Nada),
                     ("ordenar", _) => {
-                        if !matches!(
-                            elemento,
-                            Tipo::Entero | Tipo::Decimal | Tipo::Texto | Tipo::Booleano
-                        ) {
+                        if !ordenable(elemento) {
                             return Err(Error::nuevo(
                                 format!(
                                     "todavía no se puede ordenar una lista de {}",
@@ -2511,10 +2659,7 @@ impl Revisor<'_> {
                     let cuerpo_ir = self.valor(cuerpo);
                     self.ambitos.pop();
                     let cuerpo_ir = cuerpo_ir?;
-                    if !matches!(
-                        cuerpo_ir.tipo,
-                        Tipo::Entero | Tipo::Decimal | Tipo::Texto | Tipo::Booleano
-                    ) {
+                    if !ordenable(&cuerpo_ir.tipo) {
                         return Err(Error::nuevo(
                             format!(
                                 "no se puede ordenar por un {}; la clave debe ser un número, un Texto o un Booleano",
@@ -2546,12 +2691,7 @@ impl Revisor<'_> {
                 }
             }
         }
-        if clave.is_none()
-            && !matches!(
-                *elemento,
-                Tipo::Entero | Tipo::Decimal | Tipo::Texto | Tipo::Booleano
-            )
-        {
+        if clave.is_none() && !ordenable(&elemento) {
             return Err(Error::nuevo(
                 format!("una lista de {} se ordena con una clave", elemento.nombre()),
                 posicion,
@@ -2698,18 +2838,13 @@ impl Revisor<'_> {
                 llamada("redondear_a", Tipo::Decimal, valores)
             }
             ("ordenado", 1) => match &valores[0].tipo {
-                Tipo::Lista(elemento)
-                    if matches!(
-                        **elemento,
-                        Tipo::Entero | Tipo::Decimal | Tipo::Texto | Tipo::Booleano
-                    ) =>
-                {
+                Tipo::Lista(elemento) if self::ordenable(elemento) => {
                     let tipo = valores[0].tipo.clone();
                     llamada("ordenado", tipo, valores)
                 }
                 otro => Err(Error::nuevo(
                     format!(
-                        "ordenado recibe una lista de números, textos o Booleanos, no {}",
+                        "ordenado recibe una lista de números, textos, Booleanos o tuplas de ellos, no {}",
                         otro.nombre()
                     ),
                     posicion,
@@ -3029,11 +3164,31 @@ fn variables_de_recorrido(
             (primera.clone(), (**clave).clone()),
             (segunda.clone(), (**valor).clone()),
         ]),
+        (Tipo::Lista(elemento), variables) if matches!(&**elemento, Tipo::Tupla(t) if t.len() == variables.len()) => {
+            let Tipo::Tupla(tipos) = &**elemento else {
+                unreachable!("se revisó arriba");
+            };
+            Ok(variables.iter().cloned().zip(tipos.iter().cloned()).collect())
+        }
+        (Tipo::Lista(elemento), variables) if matches!(&**elemento, Tipo::Tupla(_)) => {
+            let Tipo::Tupla(tipos) = &**elemento else {
+                unreachable!("se revisó arriba");
+            };
+            Err(Error::nuevo(
+                format!(
+                    "cada elemento es una tupla de {} y hay {} variables",
+                    tipos.len(),
+                    variables.len()
+                ),
+                posicion,
+            )
+            .con_ayuda("escribe una variable por elemento de la tupla"))
+        }
         (Tipo::Lista(_) | Tipo::Texto, _) => Err(Error::nuevo(
             "con dos variables, para recorre un Diccionario",
             posicion,
         )
-        .con_ayuda("para una Lista usa una sola variable: para x en lista:")),
+        .con_ayuda("para una Lista usa una sola variable: para x en lista:, o una por elemento si es una lista de tuplas")),
         (otro, _) => Err(Error::nuevo(
             format!(
                 "para recorre un rango, una Lista, un Texto o un Diccionario, y esto es {}",
@@ -3071,7 +3226,11 @@ fn valor_inicial(tipo: &Tipo) -> Option<String> {
         Tipo::Lista(_) => format!("{}()", tipo.nombre()),
         Tipo::Opcion(_) => "nada".to_string(),
         Tipo::Diccionario(..) => format!("{}()", tipo.nombre()),
-        Tipo::Nada | Tipo::Estructura(_) | Tipo::Enumeracion(_) | Tipo::Resultado(..) => {
+        Tipo::Nada
+        | Tipo::Estructura(_)
+        | Tipo::Enumeracion(_)
+        | Tipo::Resultado(..)
+        | Tipo::Tupla(_) => {
             return None;
         }
     })
@@ -3222,6 +3381,21 @@ fn tipo_escrito(tipo: &ast::TipoEscrito, definiciones: &Definiciones) -> Result<
                 .unwrap_or_else(|_| unreachable!("se revisó la cantidad"));
             Ok(Tipo::Resultado(Box::new(valor), Box::new(error)))
         }
+        "Tupla" => {
+            if tipo.argumentos.is_empty() {
+                return Err(Error::nuevo(
+                    "Tupla lleva el tipo de cada elemento entre corchetes",
+                    tipo.posicion,
+                )
+                .con_ayuda("por ejemplo: Tupla[Entero, Texto]"));
+            }
+            Ok(Tipo::Tupla(
+                tipo.argumentos
+                    .iter()
+                    .map(|argumento| tipo_escrito(argumento, definiciones))
+                    .collect::<Result<_, _>>()?,
+            ))
+        }
         "Diccionario" => {
             let [clave, valor] =
                 <[Tipo; 2]>::try_from(argumentos(2, "Diccionario[Texto, Entero]")?)
@@ -3255,14 +3429,29 @@ fn tipo_escrito(tipo: &ast::TipoEscrito, definiciones: &Definiciones) -> Result<
 
 /// Solo los valores que se comparan exactamente sirven como clave de un diccionario.
 fn validar_clave(tipo: &Tipo, posicion: Posicion) -> Result<(), Error> {
-    if matches!(tipo, Tipo::Entero | Tipo::Texto | Tipo::Booleano) {
+    fn sirve(tipo: &Tipo) -> bool {
+        match tipo {
+            Tipo::Entero | Tipo::Texto | Tipo::Booleano => true,
+            Tipo::Tupla(elementos) => elementos.iter().all(sirve),
+            _ => false,
+        }
+    }
+    if sirve(tipo) {
         Ok(())
     } else {
         Err(Error::nuevo(
-            format!("un {} no puede ser clave de un diccionario", tipo.nombre()),
+            format!(
+                "{} {} no puede ser clave de un diccionario",
+                if matches!(tipo, Tipo::Tupla(_)) {
+                    "una"
+                } else {
+                    "un"
+                },
+                tipo.nombre()
+            ),
             posicion,
         )
-        .con_ayuda("las claves pueden ser Entero, Texto o Booleano"))
+        .con_ayuda("las claves pueden ser Entero, Texto, Booleano o una Tupla de ellos"))
     }
 }
 
@@ -3437,6 +3626,15 @@ fn a_decimal(valor: ir::Expresion) -> ir::Expresion {
     }
 }
 
+/// Los tipos que tienen orden: números, textos, Booleanos y tuplas de ellos.
+fn ordenable(tipo: &Tipo) -> bool {
+    match tipo {
+        Tipo::Entero | Tipo::Decimal | Tipo::Texto | Tipo::Booleano => true,
+        Tipo::Tupla(elementos) => elementos.iter().all(ordenable),
+        _ => false,
+    }
+}
+
 fn binaria(
     operador: OperadorBinario,
     izquierda: ir::Expresion,
@@ -3497,6 +3695,14 @@ fn binaria(
             Some(numerica(Tipo::Booleano, izquierda, derecha))
         }
         _ if operador.es_comparacion() && a == Tipo::Texto && b == Tipo::Texto => {
+            Some(construir(Tipo::Booleano, izquierda, derecha))
+        }
+        // Las tuplas se comparan elemento por elemento, como en Python.
+        _ if operador.es_comparacion()
+            && a == b
+            && matches!(a, Tipo::Tupla(_))
+            && ordenable(&a) =>
+        {
             Some(construir(Tipo::Booleano, izquierda, derecha))
         }
         O::Igual | O::Distinto

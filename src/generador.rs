@@ -411,6 +411,30 @@ fn culebra_repr_texto(texto: &str) -> String {
     resultado
 }
 
+/// Las tuplas se muestran como en Python: `(1, 'a')`, y `(1,)` si tienen un solo elemento.
+macro_rules! culebra_mostrar_tupla {
+    ($($t:ident $i:tt),+) => {
+        impl<$($t: CulebraMostrar),+> CulebraMostrar for ($($t,)+) {
+            fn mostrar(&self) -> String {
+                let partes: Vec<String> = vec![$(self.$i.repr()),+];
+                if partes.len() == 1 {
+                    format!("({},)", partes[0])
+                } else {
+                    format!("({})", partes.join(", "))
+                }
+            }
+        }
+    };
+}
+culebra_mostrar_tupla!(A 0);
+culebra_mostrar_tupla!(A 0, B 1);
+culebra_mostrar_tupla!(A 0, B 1, C 2);
+culebra_mostrar_tupla!(A 0, B 1, C 2, D 3);
+culebra_mostrar_tupla!(A 0, B 1, C 2, D 3, E 4);
+culebra_mostrar_tupla!(A 0, B 1, C 2, D 3, E 4, F 5);
+culebra_mostrar_tupla!(A 0, B 1, C 2, D 3, E 4, F 5, G 6);
+culebra_mostrar_tupla!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7);
+
 impl<T: CulebraMostrar> CulebraMostrar for Option<T> {
     fn mostrar(&self) -> String {
         match self {
@@ -2552,12 +2576,24 @@ fn recorrido(
                 "} }".to_string(),
             )
         }
-        _ => (
-            format!(
-                "{{ let culebra_lista_{n} = &{valor}; let mut culebra_i_{n}: i64 = 0; while culebra_i_{n} < culebra_largo(culebra_lista_{n}) {{ let mut {primera} = culebra_indice(culebra_lista_{n}, culebra_i_{n}); culebra_i_{n} += 1;"
-            ),
-            "} }".to_string(),
-        ),
+        _ => {
+            // Con varias variables, cada elemento es una tupla que se reparte.
+            let destino = if variables.len() > 1 {
+                let partes: Vec<String> = variables
+                    .iter()
+                    .map(|v| format!("mut {}", variable(v)))
+                    .collect();
+                format!("({},)", partes.join(", "))
+            } else {
+                format!("mut {primera}")
+            };
+            (
+                format!(
+                    "{{ let culebra_lista_{n} = &{valor}; let mut culebra_i_{n}: i64 = 0; while culebra_i_{n} < culebra_largo(culebra_lista_{n}) {{ let {destino} = culebra_indice(culebra_lista_{n}, culebra_i_{n}); culebra_i_{n} += 1;"
+                ),
+                "} }".to_string(),
+            )
+        }
     }
 }
 
@@ -2589,6 +2625,10 @@ fn tipo_rust(tipo: &Tipo) -> String {
                 tipo_rust(clave),
                 tipo_rust(valor)
             )
+        }
+        Tipo::Tupla(elementos) => {
+            let tipos: Vec<String> = elementos.iter().map(tipo_rust).collect();
+            format!("({},)", tipos.join(", "))
         }
     }
 }
@@ -2668,6 +2708,25 @@ fn expresion_rust(expresion: &Expresion) -> String {
             "culebra_actual.clone()".to_string()
         }
         FormaExpresion::Actual => "culebra_actual".to_string(),
+        FormaExpresion::Tupla(elementos) => {
+            let partes: Vec<String> = elementos.iter().map(expresion_rust).collect();
+            format!("({},)", partes.join(", "))
+        }
+        FormaExpresion::ElementoTupla { tupla, indice } => {
+            // Se lee el elemento sin copiar toda la tupla.
+            let tupla = match &tupla.forma {
+                FormaExpresion::Variable(nombre) | FormaExpresion::Mover(nombre) => {
+                    variable(nombre)
+                }
+                FormaExpresion::Prestado(nombre) => format!("(*{})", variable(nombre)),
+                _ => format!("({})", expresion_rust(tupla)),
+            };
+            if expresion.tipo.es_copia() {
+                format!("{tupla}.{indice}")
+            } else {
+                format!("{tupla}.{indice}.clone()")
+            }
+        }
         FormaExpresion::Llamada {
             nombre,
             argumentos,

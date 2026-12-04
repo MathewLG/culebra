@@ -488,7 +488,7 @@ impl Analizador<'_> {
                 let valor = if self.ver().tipo == Tipo::NuevaLinea {
                     None
                 } else {
-                    Some(self.expresion()?)
+                    Some(self.expresion_o_tupla()?)
                 };
                 self.fin_de_linea()?;
                 Ok(Sentencia::Regresa { valor, posicion })
@@ -532,12 +532,34 @@ impl Analizador<'_> {
                     .con_ayuda(format!("por ejemplo: {nombre}: {} = ...", tipo.nombre)));
                 }
                 self.avanzar();
-                let valor = self.expresion()?;
+                let valor = self.expresion_o_tupla()?;
                 self.fin_de_linea()?;
                 Ok(Sentencia::Asignacion {
                     destino: Box::new(Destino::Variable(nombre)),
                     tipo: Some(tipo),
                     operador: None,
+                    valor,
+                    posicion,
+                })
+            }
+            Tipo::Identificador(_) if self.ver_siguiente().tipo == Tipo::Coma => {
+                let mut nombres = vec![self.nombre("el nombre de una variable")?];
+                while self.ver().tipo == Tipo::Coma {
+                    self.avanzar();
+                    nombres.push(self.nombre("el nombre de una variable después de la coma")?);
+                }
+                if self.ver().tipo != Tipo::Asignar {
+                    return Err(Error::nuevo(
+                        format!("esperaba '=' después de {}", nombres.join(", ")),
+                        self.ver().posicion,
+                    )
+                    .con_ayuda("para repartir una tupla en variables escribe: a, b = tupla"));
+                }
+                self.avanzar();
+                let valor = self.expresion_o_tupla()?;
+                self.fin_de_linea()?;
+                Ok(Sentencia::Desempacar {
+                    nombres,
                     valor,
                     posicion,
                 })
@@ -561,7 +583,7 @@ impl Analizador<'_> {
                 let posicion_operador = self.ver().posicion;
                 let destino = destino(expresion, posicion_operador)?;
                 self.avanzar();
-                let valor = self.expresion()?;
+                let valor = self.expresion_o_tupla()?;
                 self.fin_de_linea()?;
                 Ok(Sentencia::Asignacion {
                     destino: Box::new(destino),
@@ -574,12 +596,31 @@ impl Analizador<'_> {
         }
     }
 
-    /// `x en` o `clave, valor en`, en un `para` o en una comprensión.
+    /// Una expresión, o varias separadas por comas, que forman una tupla: `regresa a, b`.
+    fn expresion_o_tupla(&mut self) -> Result<Expresion, Error> {
+        let posicion = self.ver().posicion;
+        let primera = self.expresion()?;
+        if self.ver().tipo != Tipo::Coma {
+            return Ok(primera);
+        }
+        let mut elementos = vec![primera];
+        while self.ver().tipo == Tipo::Coma {
+            self.avanzar();
+            elementos.push(self.expresion()?);
+        }
+        Ok(Expresion::Tupla {
+            elementos,
+            posicion,
+        })
+    }
+
+    /// `x en`, `clave, valor en` o `a, b, c en` (una lista de tuplas), en un `para` o en
+    /// una comprensión.
     fn variables_de_para(&mut self) -> Result<Vec<String>, Error> {
         let mut variables = vec![self.nombre("el nombre de la variable del para")?];
-        if self.ver().tipo == Tipo::Coma {
+        while self.ver().tipo == Tipo::Coma {
             self.avanzar();
-            variables.push(self.nombre("el nombre de la segunda variable del para")?);
+            variables.push(self.nombre("el nombre de la siguiente variable del para")?);
         }
         self.esperar(Tipo::En, "la palabra en, como en: para i en rango(10)")?;
         Ok(variables)
@@ -1032,8 +1073,23 @@ impl Analizador<'_> {
             Tipo::ParenIzq => {
                 self.avanzar();
                 let expresion = self.expresion()?;
-                self.esperar(Tipo::ParenDer, "')' para cerrar el paréntesis")?;
-                Ok(expresion)
+                if self.ver().tipo != Tipo::Coma {
+                    self.esperar(Tipo::ParenDer, "')' para cerrar el paréntesis")?;
+                    return Ok(expresion);
+                }
+                let mut elementos = vec![expresion];
+                while self.ver().tipo == Tipo::Coma {
+                    self.avanzar();
+                    if self.ver().tipo == Tipo::ParenDer {
+                        break;
+                    }
+                    elementos.push(self.expresion()?);
+                }
+                self.esperar(Tipo::ParenDer, "')' para cerrar la tupla")?;
+                Ok(Expresion::Tupla {
+                    elementos,
+                    posicion,
+                })
             }
             Tipo::Mas if self.anterior() == Some(&Tipo::Mas) => {
                 Err(Error::nuevo("Culebra no tiene el operador ++", posicion)

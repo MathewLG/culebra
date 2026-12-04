@@ -1,0 +1,5 @@
+error: para repartir un valor en 2 variables tiene que ser una tupla, y es Lista[Entero]
+ --> tests/errores/desempacar_lista.clb:2:12
+  |
+2 |     a, b = [1, 2]
+  |            ^

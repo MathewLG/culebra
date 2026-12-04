@@ -1,0 +1,6 @@
+error: cada elemento es una tupla de 2 y hay 3 variables
+ --> tests/errores/para_con_variables_de_mas.clb:2:21
+  |
+2 |     para a, b, c en [(1, "a")]:
+  |                     ^
+  = ayuda: escribe una variable por elemento de la tupla

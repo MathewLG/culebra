@@ -898,6 +898,8 @@ fn hijos(expresion: &mut Expresion) -> Vec<&mut Expresion> {
             operando: valor, ..
         } => vec![valor],
         FormaExpresion::Indice { objeto, indice } => vec![objeto, indice],
+        FormaExpresion::Tupla(elementos) => elementos.iter_mut().collect(),
+        FormaExpresion::ElementoTupla { tupla, .. } => vec![tupla],
         FormaExpresion::Binaria {
             izquierda, derecha, ..
         } => vec![izquierda, derecha],
@@ -1101,6 +1103,8 @@ pub(crate) fn hijos_ref(expresion: &Expresion) -> Vec<&Expresion> {
             operando: valor, ..
         } => vec![valor],
         FormaExpresion::Indice { objeto, indice } => vec![objeto, indice],
+        FormaExpresion::Tupla(elementos) => elementos.iter().collect(),
+        FormaExpresion::ElementoTupla { tupla, .. } => vec![tupla],
         FormaExpresion::Binaria {
             izquierda, derecha, ..
         } => vec![izquierda, derecha],

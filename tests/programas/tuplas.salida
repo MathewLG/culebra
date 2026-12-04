@@ -1,0 +1,12 @@
+3 2
+2 1
+(3, 'tres') 3 tres (1,) (1.5, verdadero, 'x', [1, 2])
+2 b
+1 z
+2 a
+[(1, 'z'), (2, 'a'), (2, 'b')] [(1, 2), (3, 1)]
+[10, 20, 20]
+O verdadero {(0, 0): 'X', (1, 2): 'O'}
+verdadero verdadero
+(1.0, 'uno')
+uno

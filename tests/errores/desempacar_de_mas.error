@@ -1,0 +1,6 @@
+error: la tupla tiene 2 elementos y hay 3 variables
+ --> tests/errores/desempacar_de_mas.clb:2:5
+  |
+2 |     a, b, c = (1, "a")
+  |     ^
+  = ayuda: escribe una variable por elemento; usa _ para los que no necesitas
