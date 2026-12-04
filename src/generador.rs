@@ -1751,6 +1751,10 @@ pub fn generar_modulo(programa: &Programa, archivo: &str, modulo: &str) -> (Stri
     (rust, avisos)
 }
 
+/// El apoyo de `es::json`. Solo se agrega si el programa usa el módulo, porque nombra la
+/// enumeración `Json` que ese módulo trae.
+const JSON: &str = include_str!("apoyo/json.rs");
+
 fn generar_sin_principal(programa: &Programa, archivo: &str) -> String {
     let mut generador = Generador {
         rust: String::new(),
@@ -1770,6 +1774,9 @@ fn generar_sin_principal(programa: &Programa, archivo: &str) -> String {
          unused_parens, unused_assignments, unreachable_code, while_true, uncommon_codepoints)]\n\n",
     );
     generador.rust.push_str(APOYO);
+    if programa.usa_json {
+        generador.rust.push_str(JSON);
+    }
     for estructura in &programa.estructuras {
         generador.rust.push('\n');
         generador.estructura(estructura);

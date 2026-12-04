@@ -62,7 +62,28 @@ pub fn revisar_modulo(programa: &ast::Programa) -> Result<ir::Programa, Error> {
     revisar_con(programa, false)
 }
 
+/// La enumeración que trae `usar es::json`, escrita en Culebra.
+const JSON: &str = "enumeración Json:
+    Nulo
+    Booleano(valor: Booleano)
+    Numero(valor: Decimal)
+    Texto(valor: Texto)
+    Lista(valores: Lista[Json])
+    Objeto(campos: Diccionario[Texto, Json])
+";
+
 fn revisar_con(programa: &ast::Programa, exige_principal: bool) -> Result<ir::Programa, Error> {
+    let usa_json = programa.usos.iter().any(|uso| uso.ruta == ["es", "json"]);
+    let mut con_json;
+    let programa = if usa_json {
+        con_json = programa.clone();
+        let tokens = crate::lexico::analizar(JSON).expect("la enumeración Json es válida");
+        let json = crate::sintactico::analizar(&tokens).expect("la enumeración Json es válida");
+        con_json.enumeraciones.extend(json.enumeraciones);
+        &con_json
+    } else {
+        programa
+    };
     let definiciones = revisar_definiciones(programa)?;
     let mut modulos = HashSet::new();
     let mut externos: HashMap<String, HashMap<String, Firma>> = HashMap::new();
@@ -92,13 +113,14 @@ fn revisar_con(programa: &ast::Programa, exige_principal: bool) -> Result<ir::Pr
                     "es::mate" => "mate",
                     "es::tiempo" => "tiempo",
                     "es::azar" => "azar",
+                    "es::json" => "json",
                     _ => {
                         return Err(Error::nuevo(
                             format!("no existe el módulo {ruta}"),
                             uso.posicion,
                         )
                         .con_ayuda(
-                            "los módulos son es::archivo, es::sistema, es::mate, es::tiempo, es::azar y los crates de Rust, como usar rust::strsim",
+                            "los módulos son es::archivo, es::sistema, es::mate, es::tiempo, es::azar, es::json y los crates de Rust, como usar rust::strsim",
                         ));
                     }
                 };
@@ -240,6 +262,7 @@ fn revisar_con(programa: &ast::Programa, exige_principal: bool) -> Result<ir::Pr
         .collect();
     Ok(ir::Programa {
         crates,
+        usa_json,
         estructuras,
         enumeraciones,
         funciones,
@@ -2043,7 +2066,7 @@ impl Revisor<'_> {
             });
         }
         if let ast::Expresion::Variable { nombre: modulo, .. } = objeto
-            && matches!(modulo.as_str(), "mate" | "tiempo" | "azar")
+            && matches!(modulo.as_str(), "mate" | "tiempo" | "azar" | "json")
             && self.modulos.contains(modulo)
             && self.buscar(modulo).is_none()
         {
@@ -2495,12 +2518,21 @@ impl Revisor<'_> {
             ("azar", "semilla") => (vec![entero], Tipo::Nada),
             ("azar", "entero") => (vec![entero.clone(), entero.clone()], entero),
             ("azar", "decimal") => (vec![], decimal),
+            ("json", "leer") => (
+                vec![Tipo::Texto],
+                Tipo::Resultado(
+                    Box::new(Tipo::Enumeracion("Json".to_string())),
+                    Box::new(Tipo::Texto),
+                ),
+            ),
+            ("json", "escribir") => (vec![Tipo::Enumeracion("Json".to_string())], Tipo::Texto),
             _ => {
                 let funciones = match modulo {
                     "mate" => {
                         "raíz, piso, techo, seno, coseno, tangente, exp, log, log10, y las constantes PI y E"
                     }
                     "tiempo" => "ahora, reloj, dormir",
+                    "json" => "leer, escribir",
                     _ => "semilla, entero, decimal, elegir, barajar",
                 };
                 return Err(Error::nuevo(

@@ -140,6 +140,21 @@ imprimir("{nombre:>10}|{n:05d}")
 | `es::mate` | `raíz`, `piso`, `techo`, `seno`, `coseno`, `tangente`, `exp`, `log`, `log10`, `PI`, `E` |
 | `es::tiempo` | `ahora`, `reloj`, `dormir` |
 | `es::azar` | `semilla`, `entero`, `decimal`, `elegir`, `barajar` |
+| `es::json` | `leer` (da `Resultado[Json, Texto]`), `escribir` |
+
+`usar es::json` trae la enumeración `Json` (`Nulo`, `Booleano`, `Numero`, `Texto`, `Lista`, `Objeto`), que se revisa con `coincidir`:
+
+```
+coincidir json.leer(texto):
+    caso ok(valor):
+        coincidir valor:
+            caso Json.Objeto(campos):
+                imprimir(json.escribir(campos["nombre"]))
+            caso _:
+                imprimir("no es un objeto")
+    caso error(mensaje):
+        imprimir(mensaje)
+```
 
 `es::azar` usa el mismo generador que Python (Mersenne Twister): con la misma `azar.semilla(n)`, un programa saca los mismos números compilado y en Python.
 
