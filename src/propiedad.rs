@@ -27,9 +27,284 @@ struct Ciclo {
     cabeza: Vivas,
 }
 
+/// Decide qué parámetros puede recibir prestados cada función: los compartidos que solo se
+/// leen por referencia, nunca se reasignan y, si se pasan a otra función, esa también los
+/// recibe prestados. Es un punto fijo entre funciones: empieza suponiendo que todos se
+/// prestan y descarta los que escapan hasta que nada cambia, así que una función recursiva
+/// también puede prestar.
+pub fn prestar_parametros(programa: &mut Programa) {
+    use std::collections::HashMap;
+    let mut prestados: HashMap<String, Vec<bool>> = programa
+        .funciones
+        .iter()
+        .map(|f| {
+            let marcas = f
+                .parametros
+                .iter()
+                .map(|(_, tipo)| !tipo.es_copia())
+                .collect();
+            (f.nombre.clone(), marcas)
+        })
+        .collect();
+    loop {
+        for funcion in &mut programa.funciones {
+            for sentencia in &mut funcion.cuerpo {
+                marcar_referencias(sentencia, &prestados);
+            }
+        }
+        let mut cambio = false;
+        for funcion in &programa.funciones {
+            for (indice, (parametro, _)) in funcion.parametros.iter().enumerate() {
+                if prestados[&funcion.nombre][indice] && escapa(&funcion.cuerpo, parametro) {
+                    prestados.get_mut(&funcion.nombre).expect("existe")[indice] = false;
+                    cambio = true;
+                }
+            }
+        }
+        if !cambio {
+            break;
+        }
+    }
+    for funcion in &mut programa.funciones {
+        funcion.prestados = prestados[&funcion.nombre].clone();
+        let nombres: Vivas = funcion
+            .parametros
+            .iter()
+            .zip(&funcion.prestados)
+            .filter(|(_, prestado)| **prestado)
+            .map(|((nombre, _), _)| nombre.clone())
+            .collect();
+        if !nombres.is_empty() {
+            for sentencia in &mut funcion.cuerpo {
+                visitar_sentencia(sentencia, &mut |expresion| {
+                    if let FormaExpresion::Variable(nombre) | FormaExpresion::Mover(nombre) =
+                        &expresion.forma
+                        && nombres.contains(nombre)
+                    {
+                        expresion.forma = FormaExpresion::Prestado(nombre.clone());
+                    }
+                });
+            }
+        }
+    }
+}
+
+/// Pone en cada llamada qué argumentos se pasan prestados.
+fn marcar_referencias(
+    sentencia: &mut Sentencia,
+    prestados: &std::collections::HashMap<String, Vec<bool>>,
+) {
+    visitar_sentencia(sentencia, &mut |expresion| {
+        if let FormaExpresion::Llamada {
+            nombre,
+            referencias,
+            ..
+        } = &mut expresion.forma
+            && let Some(marcas) = prestados.get(nombre)
+        {
+            referencias.clone_from(marcas);
+        }
+    });
+}
+
+/// Si el parámetro sale del préstamo: se reasigna, o alguna lectura lo necesita por valor.
+fn escapa(cuerpo: &[Sentencia], parametro: &str) -> bool {
+    cuerpo.iter().any(|sentencia| {
+        let mut bloques: Vec<&[Sentencia]> = Vec::new();
+        let mut raices: Vec<(&Expresion, bool)> = Vec::new();
+        match &sentencia.forma {
+            FormaSentencia::Declarar { nombre, .. } | FormaSentencia::Asignar { nombre, .. }
+                if nombre == parametro =>
+            {
+                return true;
+            }
+            FormaSentencia::AsignarIndice { objeto, valor, .. }
+            | FormaSentencia::AsignarCampo { objeto, valor, .. } => {
+                raices.push((objeto, !usa_actual(valor)));
+            }
+            FormaSentencia::ParaEn {
+                coleccion, cuerpo, ..
+            } => {
+                raices.push((coleccion, se_presta_al_recorrer(coleccion, cuerpo)));
+            }
+            _ => {}
+        }
+        for raiz in referencias_propias(sentencia) {
+            if !raices.iter().any(|(r, _)| std::ptr::eq(*r, raiz)) {
+                raices.push((raiz, false));
+            }
+        }
+        match &sentencia.forma {
+            FormaSentencia::Si { ramas, sino } => {
+                bloques.extend(ramas.iter().map(|(_, cuerpo)| cuerpo.as_slice()));
+                bloques.extend(sino.iter().map(Vec::as_slice));
+            }
+            FormaSentencia::Mientras { cuerpo, .. }
+            | FormaSentencia::Para { cuerpo, .. }
+            | FormaSentencia::ParaEn { cuerpo, .. } => bloques.push(cuerpo),
+            FormaSentencia::Coincidir { casos, .. } => {
+                bloques.extend(casos.iter().map(|(_, cuerpo)| cuerpo.as_slice()));
+            }
+            _ => {}
+        }
+        raices
+            .iter()
+            .any(|(raiz, prestada)| lectura_por_valor(raiz, parametro, *prestada))
+            || bloques.iter().any(|cuerpo| escapa(cuerpo, parametro))
+    })
+}
+
+/// Si la expresión lee `parametro` en algún lugar donde se necesita por valor.
+fn lectura_por_valor(expresion: &Expresion, parametro: &str, prestada: bool) -> bool {
+    match &expresion.forma {
+        FormaExpresion::Variable(nombre)
+        | FormaExpresion::Mover(nombre)
+        | FormaExpresion::Prestado(nombre) => nombre == parametro && !prestada,
+        FormaExpresion::Comprension {
+            elemento,
+            fuente,
+            condicion,
+            ..
+        } => {
+            lectura_por_valor(elemento, parametro, false)
+                || condicion
+                    .as_ref()
+                    .is_some_and(|c| lectura_por_valor(c, parametro, false))
+                || match &**fuente {
+                    Fuente::Coleccion(coleccion) => lectura_por_valor(coleccion, parametro, true),
+                    Fuente::Rango { inicio, fin, paso } => {
+                        lectura_por_valor(inicio, parametro, false)
+                            || lectura_por_valor(fin, parametro, false)
+                            || paso
+                                .as_ref()
+                                .is_some_and(|p| lectura_por_valor(p, parametro, false))
+                    }
+                }
+        }
+        FormaExpresion::Ordenar {
+            lista,
+            clave,
+            descendente,
+        } => {
+            lectura_por_valor(lista, parametro, true)
+                || lectura_por_valor(descendente, parametro, false)
+                || clave
+                    .as_ref()
+                    .is_some_and(|(_, cuerpo)| lectura_por_valor(cuerpo, parametro, false))
+        }
+        _ => {
+            let prestados = prestados(expresion);
+            hijos_ref(expresion).into_iter().any(|hijo| {
+                let prestada = prestados.iter().any(|p| std::ptr::eq(*p, hijo));
+                lectura_por_valor(hijo, parametro, prestada)
+            })
+        }
+    }
+}
+
+/// Aplica `f` a cada expresión de la sentencia y de sus bloques, de afuera hacia adentro.
+fn visitar_sentencia(sentencia: &mut Sentencia, f: &mut impl FnMut(&mut Expresion)) {
+    let (expresiones, bloques): (Vec<&mut Expresion>, Vec<&mut Vec<Sentencia>>) =
+        match &mut sentencia.forma {
+            FormaSentencia::Expresion(valor)
+            | FormaSentencia::Declarar { valor, .. }
+            | FormaSentencia::Asignar { valor, .. }
+            | FormaSentencia::Regresa(Some(valor)) => (vec![valor], vec![]),
+            FormaSentencia::AsignarIndice {
+                objeto,
+                indice,
+                valor,
+            } => (vec![objeto, indice, valor], vec![]),
+            FormaSentencia::AsignarCampo { objeto, valor, .. } => (vec![objeto, valor], vec![]),
+            FormaSentencia::Si { ramas, sino } => {
+                let mut expresiones = Vec::new();
+                let mut bloques = Vec::new();
+                for (condicion, cuerpo) in ramas.iter_mut() {
+                    expresiones.push(condicion);
+                    bloques.push(cuerpo);
+                }
+                bloques.extend(sino.iter_mut());
+                (expresiones, bloques)
+            }
+            FormaSentencia::Mientras { condicion, cuerpo } => (vec![condicion], vec![cuerpo]),
+            FormaSentencia::Para {
+                inicio,
+                fin,
+                paso,
+                cuerpo,
+                ..
+            } => {
+                let mut expresiones = vec![inicio, fin];
+                expresiones.extend(paso.iter_mut());
+                (expresiones, vec![cuerpo])
+            }
+            FormaSentencia::ParaEn {
+                coleccion, cuerpo, ..
+            } => (vec![coleccion], vec![cuerpo]),
+            FormaSentencia::Coincidir { valor, casos } => (
+                vec![valor],
+                casos.iter_mut().map(|(_, cuerpo)| cuerpo).collect(),
+            ),
+            FormaSentencia::Regresa(None) | FormaSentencia::Romper | FormaSentencia::Continuar => {
+                (vec![], vec![])
+            }
+        };
+    for expresion in expresiones {
+        visitar_expresion(expresion, f);
+    }
+    for cuerpo in bloques {
+        for sentencia in cuerpo.iter_mut() {
+            visitar_sentencia(sentencia, f);
+        }
+    }
+}
+
+fn visitar_expresion(expresion: &mut Expresion, f: &mut impl FnMut(&mut Expresion)) {
+    f(expresion);
+    match &mut expresion.forma {
+        FormaExpresion::Comprension {
+            elemento,
+            fuente,
+            condicion,
+            ..
+        } => {
+            visitar_expresion(elemento, f);
+            if let Some(condicion) = condicion {
+                visitar_expresion(condicion, f);
+            }
+            match &mut **fuente {
+                Fuente::Coleccion(coleccion) => visitar_expresion(coleccion, f),
+                Fuente::Rango { inicio, fin, paso } => {
+                    visitar_expresion(inicio, f);
+                    visitar_expresion(fin, f);
+                    if let Some(paso) = paso {
+                        visitar_expresion(paso, f);
+                    }
+                }
+            }
+        }
+        FormaExpresion::Ordenar {
+            lista,
+            clave,
+            descendente,
+        } => {
+            visitar_expresion(lista, f);
+            visitar_expresion(descendente, f);
+            if let Some((_, cuerpo)) = clave {
+                visitar_expresion(cuerpo, f);
+            }
+        }
+        _ => {
+            for hijo in hijos(expresion) {
+                visitar_expresion(hijo, f);
+            }
+        }
+    }
+}
+
 pub fn mover_ultimos_usos(programa: &mut Programa) {
     for funcion in &mut programa.funciones {
-        bloque(&mut funcion.cuerpo, Vivas::new(), None, true);
+        bloque(&mut funcion.cuerpo, Vivas::new(), None, true, &Vivas::new());
     }
 }
 
@@ -62,14 +337,16 @@ pub fn estadisticas(programa: &Programa) -> Estadisticas {
 
 /// Las variables vivas antes del bloque, dadas las vivas después. Con `marcar`, también
 /// cambia las últimas lecturas por movimientos; sin él, solo calcula (para los puntos fijos).
+/// `externas` son variables prestadas durante todo el bloque (la lista que recorre un `para`).
 fn bloque(
     sentencias: &mut [Sentencia],
     mut vivas: Vivas,
     ciclo: Option<&Ciclo>,
     marcar: bool,
+    externas: &Vivas,
 ) -> Vivas {
     for sentencia in sentencias.iter_mut().rev() {
-        vivas = sentencia_(sentencia, vivas, ciclo, marcar);
+        vivas = sentencia_(sentencia, vivas, ciclo, marcar, externas);
     }
     vivas
 }
@@ -79,8 +356,11 @@ fn sentencia_(
     mut vivas: Vivas,
     ciclo: Option<&Ciclo>,
     marcar: bool,
+    externas: &Vivas,
 ) -> Vivas {
-    let prestadas = &prestadas_en(sentencia);
+    let mut prestadas = prestadas_en(sentencia);
+    prestadas.extend(externas.iter().cloned());
+    let prestadas = &prestadas;
     match &mut sentencia.forma {
         FormaSentencia::Expresion(expresion) => {
             expresion_(expresion, &mut vivas, marcar, prestadas);
@@ -123,11 +403,11 @@ fn sentencia_(
         FormaSentencia::Si { ramas, sino } => {
             let despues = vivas;
             let mut siguiente = match sino {
-                Some(cuerpo) => bloque(cuerpo, despues.clone(), ciclo, marcar),
+                Some(cuerpo) => bloque(cuerpo, despues.clone(), ciclo, marcar, externas),
                 None => despues.clone(),
             };
             for (condicion, cuerpo) in ramas.iter_mut().rev() {
-                let mut antes = bloque(cuerpo, despues.clone(), ciclo, marcar);
+                let mut antes = bloque(cuerpo, despues.clone(), ciclo, marcar, externas);
                 antes.extend(siguiente);
                 expresion_(condicion, &mut antes, marcar, prestadas);
                 siguiente = antes;
@@ -142,7 +422,7 @@ fn sentencia_(
                         salida: salida.clone(),
                         cabeza: cabeza.clone(),
                     };
-                    let mut antes = bloque(cuerpo, cabeza.clone(), Some(&ciclo), marcar);
+                    let mut antes = bloque(cuerpo, cabeza.clone(), Some(&ciclo), marcar, externas);
                     antes.extend(salida.iter().cloned());
                     expresion_(condicion, &mut antes, marcar, prestadas);
                     antes
@@ -161,7 +441,7 @@ fn sentencia_(
             cuerpo,
         } => {
             let variables = [variable.clone()];
-            let mut cabeza = ciclo_con_variables(cuerpo, &variables, vivas, marcar);
+            let mut cabeza = ciclo_con_variables(cuerpo, &variables, vivas, marcar, externas);
             if let Some(paso) = paso {
                 expresion_(paso, &mut cabeza, marcar, prestadas);
             }
@@ -174,7 +454,12 @@ fn sentencia_(
             coleccion,
             cuerpo,
         } => {
-            let mut cabeza = ciclo_con_variables(cuerpo, variables, vivas, marcar);
+            // La colección queda prestada durante todo el ciclo: no se puede mover adentro.
+            let mut dentro = externas.clone();
+            if let Some(nombre) = coleccion_prestada(coleccion, cuerpo) {
+                dentro.insert(nombre);
+            }
+            let mut cabeza = ciclo_con_variables(cuerpo, variables, vivas, marcar, &dentro);
             expresion_(coleccion, &mut cabeza, marcar, prestadas);
             cabeza
         }
@@ -182,7 +467,7 @@ fn sentencia_(
             let despues = vivas;
             let mut antes = Vivas::new();
             for (patron, cuerpo) in casos.iter_mut() {
-                let mut vivas_caso = bloque(cuerpo, despues.clone(), ciclo, marcar);
+                let mut vivas_caso = bloque(cuerpo, despues.clone(), ciclo, marcar, externas);
                 if let crate::ir::Patron::Variante { enlaces, .. } = patron {
                     for (nombre, _) in enlaces.iter().flatten() {
                         vivas_caso.remove(nombre.as_str());
@@ -211,13 +496,14 @@ fn ciclo_con_variables(
     variables: &[String],
     salida: Vivas,
     marcar: bool,
+    externas: &Vivas,
 ) -> Vivas {
     let vuelta = |cuerpo: &mut [Sentencia], cabeza: &Vivas, marcar| {
         let ciclo = Ciclo {
             salida: salida.clone(),
             cabeza: cabeza.clone(),
         };
-        let mut antes = bloque(cuerpo, cabeza.clone(), Some(&ciclo), marcar);
+        let mut antes = bloque(cuerpo, cabeza.clone(), Some(&ciclo), marcar, externas);
         for variable in variables {
             antes.remove(variable.as_str());
         }
@@ -229,6 +515,50 @@ fn ciclo_con_variables(
         vuelta(cuerpo, &cabeza, true);
     }
     cabeza
+}
+
+/// Si un `para` puede recorrer su colección prestada, el nombre de la variable que presta
+/// (si la colección es una variable). No se puede si el cuerpo reasigna esa variable.
+pub fn coleccion_prestada(coleccion: &Expresion, cuerpo: &[Sentencia]) -> Option<String> {
+    match &coleccion.forma {
+        FormaExpresion::Variable(nombre) | FormaExpresion::Mover(nombre)
+            if !asigna_variable(cuerpo, nombre) =>
+        {
+            Some(nombre.clone())
+        }
+        _ => None,
+    }
+}
+
+/// Si un `para` recorre su colección prestada: siempre, salvo que la colección sea una
+/// variable que el cuerpo reasigna (entonces recorre una copia, como Python).
+pub fn se_presta_al_recorrer(coleccion: &Expresion, cuerpo: &[Sentencia]) -> bool {
+    match &coleccion.forma {
+        FormaExpresion::Variable(nombre) | FormaExpresion::Mover(nombre) => {
+            !asigna_variable(cuerpo, nombre)
+        }
+        _ => true,
+    }
+}
+
+/// Si algún lugar del bloque (o de sus bloques) asigna un valor nuevo a la variable.
+pub fn asigna_variable(cuerpo: &[Sentencia], nombre: &str) -> bool {
+    cuerpo.iter().any(|sentencia| match &sentencia.forma {
+        FormaSentencia::Declarar { nombre: n, .. } | FormaSentencia::Asignar { nombre: n, .. } => {
+            n == nombre
+        }
+        FormaSentencia::Si { ramas, sino } => {
+            ramas.iter().any(|(_, c)| asigna_variable(c, nombre))
+                || sino.as_ref().is_some_and(|c| asigna_variable(c, nombre))
+        }
+        FormaSentencia::Mientras { cuerpo, .. }
+        | FormaSentencia::Para { cuerpo, .. }
+        | FormaSentencia::ParaEn { cuerpo, .. } => asigna_variable(cuerpo, nombre),
+        FormaSentencia::Coincidir { casos, .. } => {
+            casos.iter().any(|(_, c)| asigna_variable(c, nombre))
+        }
+        _ => false,
+    })
 }
 
 /// Repite `paso` desde el conjunto vacío hasta que deja de crecer.
@@ -346,7 +676,9 @@ fn prestadas_en(sentencia: &Sentencia) -> Vivas {
         {
             agregar(objeto);
         }
-        FormaSentencia::ParaEn { coleccion, .. } if coleccion.tipo == Tipo::Texto => {
+        FormaSentencia::ParaEn {
+            coleccion, cuerpo, ..
+        } if se_presta_al_recorrer(coleccion, cuerpo) => {
             agregar(coleccion);
         }
         _ => {}
@@ -370,9 +702,7 @@ fn prestadas_en(sentencia: &Sentencia) -> Vivas {
                 }
                 match &**fuente {
                     Fuente::Coleccion(coleccion) => {
-                        if coleccion.tipo == Tipo::Texto {
-                            agregar(coleccion);
-                        }
+                        agregar(coleccion);
                         pendientes.push(coleccion.clone());
                     }
                     Fuente::Rango { inicio, fin, paso } => {
@@ -444,6 +774,16 @@ pub fn prestados(expresion: &Expresion) -> Vec<&Expresion> {
             lista
         }
         FormaExpresion::Ordenar { lista, .. } => vec![lista],
+        FormaExpresion::Llamada {
+            argumentos,
+            referencias,
+            ..
+        } => argumentos
+            .iter()
+            .zip(referencias)
+            .filter(|(_, referencia)| **referencia)
+            .map(|(argumento, _)| argumento)
+            .collect(),
         FormaExpresion::Binaria {
             izquierda, derecha, ..
         } if !(izquierda.tipo.es_copia() && derecha.tipo.es_copia()) => {
@@ -502,6 +842,7 @@ fn hijos(expresion: &mut Expresion) -> Vec<&mut Expresion> {
         | FormaExpresion::Booleano(_)
         | FormaExpresion::Variable(_)
         | FormaExpresion::Mover(_)
+        | FormaExpresion::Prestado(_)
         | FormaExpresion::Actual
         | FormaExpresion::Nada => vec![],
         FormaExpresion::Texto(partes) => partes
@@ -579,9 +920,9 @@ fn contar_sentencia(sentencia: &Sentencia, conteo: &mut Estadisticas) {
         | FormaSentencia::AsignarCampo { objeto, valor, .. } => {
             !usa_actual(valor) && std::ptr::eq(objeto, expresion)
         }
-        FormaSentencia::ParaEn { coleccion, .. } => {
-            coleccion.tipo == Tipo::Texto && std::ptr::eq(coleccion, expresion)
-        }
+        FormaSentencia::ParaEn {
+            coleccion, cuerpo, ..
+        } => se_presta_al_recorrer(coleccion, cuerpo) && std::ptr::eq(coleccion, expresion),
         _ => false,
     };
     let mut bloques: Vec<&[Sentencia]> = Vec::new();
@@ -640,6 +981,7 @@ fn referencias_propias(sentencia: &Sentencia) -> Vec<&Expresion> {
 fn contar_expresion(expresion: &Expresion, prestada: bool, conteo: &mut Estadisticas) {
     match &expresion.forma {
         FormaExpresion::Mover(_) => conteo.movidas += 1,
+        FormaExpresion::Prestado(_) => conteo.prestadas += 1,
         FormaExpresion::Variable(_) if !expresion.tipo.es_copia() => {
             if prestada {
                 conteo.prestadas += 1;
@@ -658,9 +1000,7 @@ fn contar_expresion(expresion: &Expresion, prestada: bool, conteo: &mut Estadist
                 contar_expresion(condicion, false, conteo);
             }
             match &**fuente {
-                Fuente::Coleccion(coleccion) => {
-                    contar_expresion(coleccion, coleccion.tipo == Tipo::Texto, conteo);
-                }
+                Fuente::Coleccion(coleccion) => contar_expresion(coleccion, true, conteo),
                 Fuente::Rango { inicio, fin, paso } => {
                     contar_expresion(inicio, false, conteo);
                     contar_expresion(fin, false, conteo);
@@ -699,6 +1039,7 @@ pub(crate) fn hijos_ref(expresion: &Expresion) -> Vec<&Expresion> {
         | FormaExpresion::Booleano(_)
         | FormaExpresion::Variable(_)
         | FormaExpresion::Mover(_)
+        | FormaExpresion::Prestado(_)
         | FormaExpresion::Actual
         | FormaExpresion::Nada
         | FormaExpresion::Comprension { .. }

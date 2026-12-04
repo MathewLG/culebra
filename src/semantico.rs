@@ -160,6 +160,7 @@ pub fn revisar(programa: &ast::Programa) -> Result<ir::Programa, Error> {
             retorno: firma.retorno.clone(),
             cuerpo,
             usa_probar: revisor.usa_probar,
+            prestados: vec![false; firma.parametros.len()],
         });
     }
 
@@ -1543,6 +1544,7 @@ impl Revisor<'_> {
                 tipo: firma.retorno.clone(),
                 forma: FormaExpresion::Llamada {
                     nombre: nombre.to_string(),
+                    referencias: vec![false; valores.len()],
                     argumentos: valores.into_iter().map(|(_, valor)| valor).collect(),
                     orden: (!en_orden).then_some(escritos_en),
                 },
@@ -2452,6 +2454,7 @@ fn validar_clave(tipo: &Tipo, posicion: Posicion) -> Result<(), Error> {
 
 /// Convierte un valor al tipo esperado cuando la conversión es segura (de `Entero` a
 /// `Decimal`). Si los tipos no son compatibles, devuelve el valor sin cambios como error.
+#[allow(clippy::result_large_err)]
 fn convertir(valor: ir::Expresion, esperado: &Tipo) -> Result<ir::Expresion, ir::Expresion> {
     match (&valor.tipo, esperado) {
         (actual, esperado) if actual == esperado => Ok(valor),

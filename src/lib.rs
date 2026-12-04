@@ -23,6 +23,7 @@ pub fn compilar_a_rust(fuente: &str, archivo: &str) -> Result<String, Error> {
     let tokens = lexico::analizar(&fuente)?;
     let programa = sintactico::analizar(&tokens)?;
     let mut revisado = semantico::revisar(&programa)?;
+    propiedad::prestar_parametros(&mut revisado);
     propiedad::mover_ultimos_usos(&mut revisado);
     Ok(generador::generar(&revisado, archivo))
 }
@@ -34,6 +35,7 @@ pub fn estadisticas(fuente: &str) -> Result<propiedad::Estadisticas, Error> {
     let tokens = lexico::analizar(&fuente)?;
     let programa = sintactico::analizar(&tokens)?;
     let mut revisado = semantico::revisar(&programa)?;
+    propiedad::prestar_parametros(&mut revisado);
     propiedad::mover_ultimos_usos(&mut revisado);
     Ok(propiedad::estadisticas(&revisado))
 }

@@ -656,12 +656,15 @@ impl Traductor {
             FormaExpresion::Booleano(true) => "True".to_string(),
             FormaExpresion::Booleano(false) => "False".to_string(),
             FormaExpresion::Texto(partes) => self.texto(partes),
-            FormaExpresion::Variable(nombre) | FormaExpresion::Mover(nombre) => variable(nombre),
+            FormaExpresion::Variable(nombre)
+            | FormaExpresion::Mover(nombre)
+            | FormaExpresion::Prestado(nombre) => variable(nombre),
             FormaExpresion::Actual => "_actual".to_string(),
             FormaExpresion::Llamada {
                 nombre,
                 argumentos,
                 orden,
+                ..
             } => {
                 let valores: Vec<String> = argumentos.iter().map(|a| self.expresion(a)).collect();
                 let lista = match orden {
