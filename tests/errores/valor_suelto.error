@@ -1,0 +1,6 @@
+error: este valor no se usa
+ --> tests/errores/valor_suelto.clb:3:7
+  |
+3 |     x * 2
+  |       ^
+  = ayuda: para mostrarlo en pantalla, usa imprimir(...); para guardarlo, asígnalo a una variable

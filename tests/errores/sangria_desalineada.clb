@@ -1,0 +1,4 @@
+función principal():
+    si verdadero:
+        imprimir(1)
+      imprimir(2)

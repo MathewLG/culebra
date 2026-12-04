@@ -1,0 +1,6 @@
+error: para recorre un rango, una Lista, un Texto o un Diccionario, y esto es Entero
+ --> tests/errores/para_sobre_un_numero.clb:2:15
+  |
+2 |     para i en 10:
+  |               ^
+  = ayuda: para repetir algo n veces usa rango: para i en rango(n):

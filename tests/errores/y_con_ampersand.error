@@ -1,0 +1,6 @@
+error: no reconozco el carácter '&'
+ --> tests/errores/y_con_ampersand.clb:3:14
+  |
+3 |     si a > 0 && a < 5:
+  |              ^
+  = ayuda: para unir condiciones usa la palabra y

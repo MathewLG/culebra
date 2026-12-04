@@ -1,0 +1,6 @@
+error: 'suma' recibe 2 argumentos y le diste 1
+ --> tests/errores/argumentos_de_menos.clb:5:14
+  |
+5 |     imprimir(suma(1))
+  |              ^
+  = ayuda: 'suma' recibe: a: Entero, b: Entero

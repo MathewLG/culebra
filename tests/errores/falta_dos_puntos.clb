@@ -1,0 +1,4 @@
+función principal():
+    x = 1
+    si x > 0
+        imprimir(x)

@@ -1,0 +1,6 @@
+error: el programa no tiene función principal
+ --> tests/errores/sin_principal.clb:1:1
+  |
+1 | función saludar():
+  | ^
+  = ayuda: el programa empieza en función principal(): agrégala

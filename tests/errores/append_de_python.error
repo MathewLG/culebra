@@ -1,0 +1,6 @@
+error: Lista[Entero] no tiene el método 'append'
+ --> tests/errores/append_de_python.clb:3:13
+  |
+3 |     numeros.append(3)
+  |             ^
+  = ayuda: en Culebra se escribe agregar

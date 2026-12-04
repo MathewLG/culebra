@@ -1,0 +1,3 @@
+función principal():
+    x = 2
+    x * 2

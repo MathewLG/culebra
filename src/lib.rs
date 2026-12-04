@@ -11,6 +11,7 @@ pub mod lexico;
 pub mod python;
 pub mod semantico;
 pub mod sintactico;
+pub mod sugerencias;
 
 use error::Error;
 

@@ -1,0 +1,2 @@
+función saludar():
+    imprimir("hola")

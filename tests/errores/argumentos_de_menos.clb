@@ -1,0 +1,5 @@
+función suma(a: Entero, b: Entero) -> Entero:
+    regresa a + b
+
+función principal():
+    imprimir(suma(1))

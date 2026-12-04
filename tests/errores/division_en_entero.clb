@@ -1,0 +1,3 @@
+función principal():
+    mitad = 10
+    mitad = mitad / 2

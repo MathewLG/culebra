@@ -1,0 +1,6 @@
+error: los textos van entre comillas dobles, no simples
+ --> tests/errores/comillas_simples.clb:2:14
+  |
+2 |     imprimir('hola')
+  |              ^
+  = ayuda: por ejemplo: "hola"

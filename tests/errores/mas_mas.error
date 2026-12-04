@@ -1,0 +1,6 @@
+error: Culebra no tiene el operador ++
+ --> tests/errores/mas_mas.clb:3:14
+  |
+3 |     contador++
+  |              ^
+  = ayuda: para sumar uno escribe: x += 1

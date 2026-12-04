@@ -1,0 +1,6 @@
+error: la variable 'mitad' es Entero y le quieres guardar un Decimal
+ --> tests/errores/division_en_entero.clb:3:5
+  |
+3 |     mitad = mitad / 2
+  |     ^
+  = ayuda: para guardar un Decimal en un Entero conviértelo con entero(...); para dividir sin decimales usa //

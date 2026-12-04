@@ -1,0 +1,6 @@
+error: no existe la variable 'totla'
+ --> tests/errores/variable_mal_escrita.clb:4:14
+  |
+4 |     imprimir(totla)
+  |              ^
+  = ayuda: ¿quisiste decir 'total'?

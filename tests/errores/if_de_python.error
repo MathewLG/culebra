@@ -1,0 +1,6 @@
+error: 'if' no es una palabra de Culebra
+ --> tests/errores/if_de_python.clb:3:5
+  |
+3 |     if x > 2:
+  |     ^
+  = ayuda: en Culebra se escribe si

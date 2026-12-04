@@ -1,0 +1,6 @@
+error: este sino no tiene un si antes
+ --> tests/errores/sino_sin_si.clb:2:5
+  |
+2 |     sino:
+  |     ^
+  = ayuda: el sino va justo después del bloque de un si, con la misma sangría

@@ -1,0 +1,3 @@
+función principal():
+    para i en 10:
+        imprimir(i)

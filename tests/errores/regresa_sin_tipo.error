@@ -1,0 +1,6 @@
+error: esta función no declara que regresa un valor
+ --> tests/errores/regresa_sin_tipo.clb:2:15
+  |
+2 |     regresa n * 2
+  |               ^
+  = ayuda: agrega el tipo en la firma, por ejemplo: función nombre() -> Entero:

@@ -1,0 +1,6 @@
+error: no existe la variable 'True'
+ --> tests/errores/true_de_python.clb:2:13
+  |
+2 |     listo = True
+  |             ^
+  = ayuda: en Culebra se escribe verdadero
