@@ -1,0 +1,6 @@
+error: el primer parámetro del método 'mover' debe ser yo
+ --> tests/errores/metodo_sin_yo.clb:4:19
+  |
+4 |     función mover(p, dx: Entero):
+  |                   ^
+  = ayuda: escribe función mover(yo, ...): yo es el Punto con el que se llama el método

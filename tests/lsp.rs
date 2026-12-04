@@ -387,3 +387,38 @@ fn la_gramatica_de_vscode_conoce_las_palabras_clave() {
         );
     }
 }
+
+#[test]
+fn los_metodos_se_describen_y_se_completan_despues_del_punto() {
+    let carpeta = carpeta("metodos");
+    let ruta = carpeta.join("principal.clb");
+    let texto = "estructura Punto:\n    x: Decimal\n\n    función mover(yo, dx: Decimal):\n        yo.x += dx\n\nfunción principal():\n    p = Punto(1.0)\n    p.mover(2.0)\n";
+    let mut editor = Editor::abrir();
+    editor.abrir_documento(&ruta, texto);
+    assert!(editor.diagnosticos(1)[0].1.is_empty());
+    let sobre = editor.pedir("textDocument/hover", en_posicion(&ruta, 8, 7));
+    let valor = sobre
+        .ruta(&["contents", "value"])
+        .and_then(Json::texto)
+        .unwrap();
+    assert!(
+        valor.contains("función Punto.mover(yo: Punto, dx: Decimal)"),
+        "{valor}"
+    );
+    let destino = editor.pedir("textDocument/definition", en_posicion(&ruta, 8, 7));
+    assert_eq!(
+        destino
+            .ruta(&["range", "start", "line"])
+            .and_then(Json::numero),
+        Some(3.0)
+    );
+    let opciones = editor.pedir("textDocument/completion", en_posicion(&ruta, 8, 6));
+    let nombres: Vec<&str> = opciones
+        .lista()
+        .unwrap()
+        .iter()
+        .filter_map(|o| o.campo("label").and_then(Json::texto))
+        .collect();
+    assert_eq!(nombres, ["mover"]);
+    editor.cerrar();
+}

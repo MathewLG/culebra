@@ -1,0 +1,6 @@
+error: 'LIMITE' es una constante
+ --> tests/errores/constante_reasignada.clb:4:5
+  |
+4 |     LIMITE = 20
+  |     ^
+  = ayuda: una constante no cambia; usa otro nombre para la variable

@@ -43,6 +43,16 @@ Culebra traduce tu programa a Rust y deja que el compilador de Rust lo convierta
 - **Funciones integradas:** `imprimir`, `texto`, `entero`, `decimal`, `longitud`, `rango` y `leer_línea()`, que lee una línea de la entrada y da `nada` cuando se termina.
 - **Listas:** `numeros = [3, 1, 2]`, `Lista[Texto]()` para una vacía, `numeros[0]`, `numeros[-1]`, `para n en numeros:`, `x en numeros`, y los métodos `agregar`, `sacar`, `insertar`, `ordenar`, `invertir`, `limpiar`, `copiar`, `posicion` y `contar`.
 - **Estructuras** con campos tipados, que se crean como una llamada (`Punto(1, 2)` o `Punto(z = 2, x = 1)`) y se leen y cambian con `p.x`.
+- **Métodos en estructuras:** una `función` dentro de la estructura, con `yo` como primer parámetro, se llama con `p.distancia(q)`. Un cambio a `yo.x` se ve afuera, como con `self` en Python.
+
+  ```
+  estructura Cuenta:
+      saldo: Entero
+
+      función depositar(yo, monto: Entero):
+          yo.saldo += monto
+  ```
+- **Constantes:** `LIMITE = 100` fuera de las funciones, en mayúsculas. Su valor se calcula con números, textos, Booleanos y otras constantes; no se puede reasignar. De un módulo se leen como `config.LIMITE`.
 - **Métodos de Texto:** `minúsculas`, `mayúsculas`, `recortar`, `separar`, `reemplazar`, `empieza_con`, `termina_con`, `buscar`, `contar` y `unir`. También `texto[0]` y `para letra en texto:`.
 - **Argumentos con nombre** en funciones y estructuras: `area(alto = 2, ancho = 3)`.
 - **Enumeraciones** con datos (`enumeración Forma:` con variantes como `Circulo(radio: Decimal)`), que se crean con `Forma.Circulo(2)` y se revisan con `coincidir`. El compilador avisa si falta un caso o si uno nunca se alcanza.

@@ -1,0 +1,4 @@
+contador = 0
+
+función principal():
+    imprimir(contador)

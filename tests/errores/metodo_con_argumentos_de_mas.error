@@ -1,0 +1,6 @@
+error: 'Punto.mover' recibe 1 argumento y le diste 2
+ --> tests/errores/metodo_con_argumentos_de_mas.clb:9:7
+  |
+9 |     p.mover(1, 2)
+  |       ^
+  = ayuda: 'Punto.mover' recibe: dx: Entero

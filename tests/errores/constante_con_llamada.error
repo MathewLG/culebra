@@ -1,0 +1,6 @@
+error: el valor de la constante 'LIMITE' tiene que poder calcularse sin correr el programa
+ --> tests/errores/constante_con_llamada.clb:4:10
+  |
+4 | LIMITE = doble(4)
+  |          ^
+  = ayuda: usa números, textos, verdadero o falso, operaciones entre ellos y constantes definidas arriba

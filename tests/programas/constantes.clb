@@ -1,0 +1,21 @@
+# Constantes: valores fijos del nivel superior, en mayúsculas.
+
+ANCHO = 8
+ALTO = ANCHO // 2
+AREA = ANCHO * ALTO
+PI_APROX = 3.14
+TITULO = "Tablero de {ANCHO}x{ALTO}"
+GRANDE = AREA > 30 y no falso
+
+función dibujar() -> Texto:
+    fila = "".unir(["#" para _ en rango(ANCHO)])
+    regresa "\n".unir([fila para _ en rango(ALTO)])
+
+función principal():
+    imprimir(TITULO)
+    imprimir(dibujar())
+    imprimir(AREA, PI_APROX * 2, GRANDE, -ANCHO)
+    total = 0
+    para i en rango(ALTO):
+        total += i * ANCHO
+    imprimir(total)

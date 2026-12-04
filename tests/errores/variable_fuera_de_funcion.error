@@ -1,0 +1,6 @@
+error: 'contador' está fuera de una función
+ --> tests/errores/variable_fuera_de_funcion.clb:1:1
+  |
+1 | contador = 0
+  | ^
+  = ayuda: fuera de las funciones solo hay constantes, y se escriben en mayúsculas: CONTADOR = ...; si es una variable, muévela dentro de una función

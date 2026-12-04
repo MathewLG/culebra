@@ -55,7 +55,19 @@ const TODOS: [Tipo; 11] = [
 
 /// Las listas generadas nunca quedan vacías (no se usa `sacar` ni `limpiar`), así que
 /// `lista[0]` y `lista[-1]` siempre existen.
-const ESTRUCTURA: &str = "estructura Caja:\n    n: Entero\n    t: Texto\n    l: Lista[Entero]\n";
+const ESTRUCTURA: &str = "\
+estructura Caja:
+    n: Entero
+    t: Texto
+    l: Lista[Entero]
+
+    función total(yo, k: Entero) -> Entero:
+        regresa yo.n + k * longitud(yo.l)
+
+    función crecer(yo, k: Entero):
+        yo.l.agregar(k)
+        yo.n = yo.n + 1
+";
 
 /// Tipos y funciones fijos al inicio de cada programa: `cuarto` usa `?`.
 const PRELUDIO: &str = "\
@@ -153,6 +165,8 @@ struct Generador {
     /// Solo algunos programas usan los valores extremos: casi cualquier operación con ellos
     /// se desborda, y el resto del programa ya no se ejecutaría.
     extremos: bool,
+    /// Las constantes del nivel superior: `K1 = 3 * 2`.
+    constantes: Vec<(String, Tipo)>,
 }
 
 impl Generador {
@@ -170,6 +184,7 @@ impl Generador {
             ciclos: 0,
             retorno: None,
             llamadas_en_ciclos: false,
+            constantes: Vec::new(),
         }
     }
 
@@ -217,6 +232,9 @@ impl Generador {
         self.salida.push_str(ESTRUCTURA);
         self.salida.push_str(PRELUDIO);
         for _ in 0..self.azar.hasta(4) {
+            self.constante();
+        }
+        for _ in 0..self.azar.hasta(4) {
             self.funcion();
         }
         self.llamadas_en_ciclos = true;
@@ -226,6 +244,43 @@ impl Generador {
         self.bloque_azar(1, 4, 8);
         self.ambitos.pop();
         self.salida
+    }
+
+    /// Una constante hecha de literales y de las constantes anteriores.
+    fn constante(&mut self) {
+        let tipo = *self.azar.elegir(&TIPOS);
+        let anteriores: Vec<String> = self
+            .constantes
+            .iter()
+            .filter(|(_, t)| *t == tipo)
+            .map(|(n, _)| n.clone())
+            .collect();
+        let parte = |generador: &mut Generador| {
+            if !anteriores.is_empty() && generador.azar.probabilidad(50) {
+                generador.azar.elegir(&anteriores).clone()
+            } else {
+                generador.hoja(tipo)
+            }
+        };
+        let valor = match tipo {
+            Tipo::Entero | Tipo::Decimal if self.azar.probabilidad(60) => {
+                let operador = *self.azar.elegir(&["+", "-", "*"]);
+                let a = parte(self);
+                let b = parte(self);
+                format!("{a} {operador} {b}")
+            }
+            Tipo::Texto if self.azar.probabilidad(50) => {
+                let a = parte(self);
+                let b = parte(self);
+                format!("{a} + {b}")
+            }
+            Tipo::Booleano if self.azar.probabilidad(50) => format!("no {}", parte(self)),
+            _ => parte(self),
+        };
+        self.contador += 1;
+        let nombre = format!("K{}", self.contador);
+        self.linea(0, &format!("{nombre} = {valor}"));
+        self.constantes.push((nombre, tipo));
     }
 
     fn funcion(&mut self) {
@@ -286,6 +341,13 @@ impl Generador {
     }
 
     fn sentencia(&mut self, sangria: usize) {
+        let cajas = self.visibles(Tipo::Caja, false);
+        if !cajas.is_empty() && self.azar.probabilidad(4) {
+            let caja = self.azar.elegir(&cajas).clone();
+            let k = self.expresion(Tipo::Entero, 2);
+            self.linea(sangria, &format!("{caja}.crecer({k})"));
+            return;
+        }
         let anidar = sangria < 4;
         match self.azar.hasta(18) {
             0..=2 => {
@@ -636,6 +698,11 @@ impl Generador {
                 return self.llamada(indice, p);
             }
         }
+        if tipo == Tipo::Entero && self.azar.probabilidad(5) {
+            let caja = self.expresion(Tipo::Caja, p);
+            let k = self.expresion(Tipo::Entero, p);
+            return format!("{caja}.total({k})");
+        }
         match tipo {
             Tipo::Entero => match self.azar.hasta(14) {
                 12 => match self.azar.hasta(4) {
@@ -895,6 +962,15 @@ impl Generador {
     }
 
     fn hoja(&mut self, tipo: Tipo) -> String {
+        let constantes: Vec<String> = self
+            .constantes
+            .iter()
+            .filter(|(_, t)| *t == tipo)
+            .map(|(n, _)| n.clone())
+            .collect();
+        if !constantes.is_empty() && !self.ambitos.is_empty() && self.azar.probabilidad(20) {
+            return self.azar.elegir(&constantes).clone();
+        }
         let variables = self.visibles(tipo, false);
         if !variables.is_empty() && self.azar.probabilidad(60) {
             return self.azar.elegir(&variables).clone();

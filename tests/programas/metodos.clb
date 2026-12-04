@@ -1,0 +1,49 @@
+# Métodos en estructuras: yo es el valor con el que se llama.
+
+estructura Cuenta:
+    titular: Texto
+    saldo: Entero
+    movimientos: Lista[Entero]
+
+    función depositar(yo, monto: Entero):
+        yo.saldo += monto
+        yo.movimientos.agregar(monto)
+
+    función retirar(yo, monto: Entero) -> Booleano:
+        si monto > yo.saldo:
+            regresa falso
+        yo.depositar(-monto)
+        regresa verdadero
+
+    función resumen(yo) -> Texto:
+        regresa "{yo.titular}: {yo.saldo} en {longitud(yo.movimientos)} movimientos"
+
+estructura Nodo:
+    valor: Entero
+    siguiente: Opción[Nodo]
+
+    función largo(yo) -> Entero:
+        coincidir yo.siguiente:
+            caso algo(otro):
+                regresa 1 + otro.largo()
+            caso nada:
+                regresa 1
+
+función abrir(titular: Texto) -> Cuenta:
+    regresa Cuenta(titular, 0, [])
+
+función principal():
+    cuenta = abrir("Ana")
+    cuenta.depositar(100)
+    imprimir(cuenta.retirar(30), cuenta.retirar(500))
+    imprimir(cuenta.resumen())
+    otra = cuenta
+    otra.depositar(monto = 5)
+    imprimir(cuenta.saldo, cuenta.movimientos)
+    imprimir(abrir("Luis").resumen())
+    lista = Nodo(1, algo(Nodo(2, algo(Nodo(3, nada)))))
+    imprimir(lista.largo())
+    cuentas = [abrir("a"), abrir("b")]
+    para c en cuentas:
+        c.depositar(longitud(c.titular) * 10)
+    imprimir([c.saldo para c en cuentas])
