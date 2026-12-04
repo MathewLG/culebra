@@ -99,6 +99,9 @@ pub struct Funcion {
     pub cuerpo: Vec<Sentencia>,
     /// Si el cuerpo usa `?`, que regresa de la función a mitad de una expresión.
     pub usa_probar: bool,
+    /// Para cada parámetro, si la función solo lo lee y puede recibirlo prestado (`&T`).
+    /// Lo decide [`crate::propiedad::prestar_parametros`].
+    pub prestados: Vec<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -179,6 +182,8 @@ pub enum FormaExpresion {
     Texto(Vec<Parte>),
     Booleano(bool),
     Variable(String),
+    /// La lectura de un parámetro que la función recibió prestado (`&T`).
+    Prestado(String),
     /// La última lectura de una variable: el valor se mueve en lugar de contarse otra vez.
     /// Lo pone el análisis de [`crate::propiedad`].
     Mover(String),
@@ -190,6 +195,8 @@ pub enum FormaExpresion {
         nombre: String,
         argumentos: Vec<Expresion>,
         orden: Option<Vec<usize>>,
+        /// Qué argumentos se pasan prestados, en el orden de los parámetros.
+        referencias: Vec<bool>,
     },
     /// `[a, b]` o una lista vacía; el tipo de la expresión dice de qué son los elementos.
     Lista(Vec<Expresion>),

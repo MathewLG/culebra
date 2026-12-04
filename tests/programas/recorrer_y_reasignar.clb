@@ -1,0 +1,21 @@
+función guardar(destino: Lista[Lista[Entero]], lista: Lista[Entero]):
+    destino.agregar(lista)
+
+función principal():
+    # Si el cuerpo reasigna la lista, el ciclo sigue con la original, como en Python.
+    numeros = [1, 2, 3]
+    para n en numeros:
+        numeros = [n * 10]
+        imprimir(n, numeros)
+    imprimir(numeros)
+
+    # La lista que se recorre puede guardarse adentro sin dejar de recorrerla.
+    guardadas = Lista[Lista[Entero]]()
+    otra = [4, 5]
+    para n en otra:
+        guardar(guardadas, otra)
+    imprimir(guardadas, otra)
+
+    # Comprensión sobre una lista que después se usa.
+    dobles = [x * 2 para x en otra]
+    imprimir(dobles, otra)

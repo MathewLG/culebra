@@ -825,7 +825,14 @@ impl Generador {
         let parametros: Vec<String> = funcion
             .parametros
             .iter()
-            .map(|(nombre, tipo)| format!("mut {}: {}", variable(nombre), tipo_rust(tipo)))
+            .zip(&funcion.prestados)
+            .map(|((nombre, tipo), &prestado)| {
+                if prestado {
+                    format!("{}: &{}", variable(nombre), tipo_rust(tipo))
+                } else {
+                    format!("mut {}: {}", variable(nombre), tipo_rust(tipo))
+                }
+            })
             .collect();
         let retorno = match &funcion.retorno {
             Tipo::Nada => String::new(),
@@ -838,6 +845,15 @@ impl Generador {
             parametros.join(", ")
         );
         self.bloque(&funcion.cuerpo, 1);
+        // El semántico ya revisó que todo camino regresa, pero Rust ve el tipo de la última
+        // sentencia: código después de un `regresa` (que Python permite) dejaría un `()`.
+        let termina_en_regresa = matches!(
+            funcion.cuerpo.last().map(|s| &s.forma),
+            Some(FormaSentencia::Regresa(_))
+        );
+        if funcion.retorno != Tipo::Nada && !termina_en_regresa {
+            self.linea(1, "unreachable!()");
+        }
         self.rust.push_str("}\n");
     }
 
@@ -977,7 +993,8 @@ impl Generador {
             } => {
                 let n = self.contador;
                 self.contador += 1;
-                let (apertura, cierre) = recorrido(variables, coleccion, n);
+                let prestar = crate::propiedad::se_presta_al_recorrer(coleccion, cuerpo);
+                let (apertura, cierre) = recorrido(variables, coleccion, n, prestar);
                 self.linea(nivel, &apertura);
                 self.bloque(cuerpo, nivel + 1);
                 self.linea(nivel, &cierre);
@@ -1176,8 +1193,15 @@ impl Generador {
 /// El código que abre y cierra un recorrido de `para` (o de una comprensión) sobre una
 /// colección. Una lista se recorre por índice, revisando el largo en cada vuelta como
 /// Python, para que el cuerpo pueda cambiarla sin que haya un préstamo abierto.
-fn recorrido(variables: &[String], coleccion: &Expresion, n: usize) -> (String, String) {
-    let valor = if coleccion.tipo == Tipo::Texto {
+/// `prestar` indica que la colección se recorre prestada; si no, se recorre una copia de su
+/// `Rc`, porque el cuerpo reasigna la variable.
+fn recorrido(
+    variables: &[String],
+    coleccion: &Expresion,
+    n: usize,
+    prestar: bool,
+) -> (String, String) {
+    let valor = if prestar {
         prestado(coleccion)
     } else {
         expresion_rust(coleccion)
@@ -1195,14 +1219,14 @@ fn recorrido(variables: &[String], coleccion: &Expresion, n: usize) -> (String, 
                 .unwrap_or_default();
             (
                 format!(
-                    "{{ let culebra_dicc_{n} = {valor}; let culebra_largo_{n} = culebra_dicc_largo(&culebra_dicc_{n}) as usize; let mut culebra_i_{n}: usize = 0; while let Some((culebra_clave_{n}, culebra_valor_{n})) = culebra_dicc_siguiente(&culebra_dicc_{n}, culebra_i_{n}, culebra_largo_{n}) {{ culebra_i_{n} += 1; let mut {primera} = culebra_clave_{n};{segunda}"
+                    "{{ let culebra_dicc_{n} = &{valor}; let culebra_largo_{n} = culebra_dicc_largo(culebra_dicc_{n}) as usize; let mut culebra_i_{n}: usize = 0; while let Some((culebra_clave_{n}, culebra_valor_{n})) = culebra_dicc_siguiente(culebra_dicc_{n}, culebra_i_{n}, culebra_largo_{n}) {{ culebra_i_{n} += 1; let mut {primera} = culebra_clave_{n};{segunda}"
                 ),
                 "} }".to_string(),
             )
         }
         _ => (
             format!(
-                "{{ let culebra_lista_{n} = {valor}; let mut culebra_i_{n}: i64 = 0; while culebra_i_{n} < culebra_largo(&culebra_lista_{n}) {{ let mut {primera} = culebra_indice(&culebra_lista_{n}, culebra_i_{n}); culebra_i_{n} += 1;"
+                "{{ let culebra_lista_{n} = &{valor}; let mut culebra_i_{n}: i64 = 0; while culebra_i_{n} < culebra_largo(culebra_lista_{n}) {{ let mut {primera} = culebra_indice(culebra_lista_{n}, culebra_i_{n}); culebra_i_{n} += 1;"
             ),
             "} }".to_string(),
         ),
@@ -1299,6 +1323,8 @@ fn expresion_rust(expresion: &Expresion) -> String {
             format!("{}.clone()", variable(nombre))
         }
         FormaExpresion::Variable(nombre) | FormaExpresion::Mover(nombre) => variable(nombre),
+        // Solo aparece donde el valor se presta; ahí lo atiende `prestado`.
+        FormaExpresion::Prestado(nombre) => format!("(*{})", variable(nombre)),
         FormaExpresion::Actual if !expresion.tipo.es_copia() => {
             "culebra_actual.clone()".to_string()
         }
@@ -1307,8 +1333,13 @@ fn expresion_rust(expresion: &Expresion) -> String {
             nombre,
             argumentos,
             orden: None,
+            referencias,
         } => {
-            let argumentos: Vec<String> = argumentos.iter().map(expresion_rust).collect();
+            let argumentos: Vec<String> = argumentos
+                .iter()
+                .zip(referencias)
+                .map(|(argumento, &referencia)| argumento_rust(argumento, referencia))
+                .collect();
             format!("cul_{nombre}({})", argumentos.join(", "))
         }
         // Con argumentos con nombre en otro orden, se evalúan en el orden escrito, como Python.
@@ -1316,13 +1347,14 @@ fn expresion_rust(expresion: &Expresion) -> String {
             nombre,
             argumentos,
             orden: Some(orden),
+            referencias,
         } => {
             let mut texto = String::from("{ ");
             for parametro in orden {
                 let _ = write!(
                     texto,
                     "let culebra_p{parametro} = {}; ",
-                    expresion_rust(&argumentos[*parametro])
+                    argumento_rust(&argumentos[*parametro], referencias[*parametro])
                 );
             }
             let nombres: Vec<String> = (0..argumentos.len())
@@ -1461,7 +1493,7 @@ fn expresion_rust(expresion: &Expresion) -> String {
             condicion,
         } => {
             let (apertura, cierre) = match &**fuente {
-                Fuente::Coleccion(coleccion) => recorrido(variables, coleccion, 0),
+                Fuente::Coleccion(coleccion) => recorrido(variables, coleccion, 0, true),
                 Fuente::Rango { inicio, fin, paso } => {
                     let numeros = match paso {
                         None => format!("{}..{}", expresion_rust(inicio), expresion_rust(fin)),
@@ -1672,6 +1704,18 @@ fn prestado(expresion: &Expresion) -> String {
     }
 }
 
+/// Un argumento de una llamada. Si la función lo recibe prestado, va como referencia; un
+/// parámetro que ya llegó prestado se pasa tal cual.
+fn argumento_rust(argumento: &Expresion, referencia: bool) -> String {
+    if !referencia {
+        return expresion_rust(argumento);
+    }
+    match &argumento.forma {
+        FormaExpresion::Prestado(nombre) => variable(nombre),
+        _ => format!("&{}", prestado(argumento)),
+    }
+}
+
 /// Una expresión de Rust que se puede mostrar con `{}` tal como Culebra muestra ese valor.
 fn mostrable(expresion: &Expresion) -> String {
     let rust = prestado(expresion);
@@ -1716,6 +1760,7 @@ mod pruebas {
     fn rust(fuente: &str) -> String {
         let programa = sintactico::analizar(&lexico::analizar(fuente).unwrap()).unwrap();
         let mut revisado = semantico::revisar(&programa).unwrap();
+        crate::propiedad::prestar_parametros(&mut revisado);
         crate::propiedad::mover_ultimos_usos(&mut revisado);
         generar(&revisado, "prueba.clb")
     }
@@ -1818,6 +1863,21 @@ mod pruebas {
     }
 
     #[test]
+    fn una_funcion_que_solo_lee_recibe_prestado() {
+        let fuente = "función total(l: Lista[Entero]) -> Entero:\n    suma = 0\n    para i en rango(longitud(l)):\n        suma += l[i]\n    regresa suma\nfunción principal():\n    numeros = [1, 2]\n    imprimir(total(numeros), total(numeros))\n";
+        let generado = rust(fuente);
+        assert!(generado.contains("fn cul_total(l: &CulebraLista<i64>) -> i64"));
+        assert!(generado.contains("culebra_indice(&(*l), i)"));
+        assert!(generado.contains("cul_total(&numeros), cul_total(&numeros)"));
+    }
+
+    #[test]
+    fn un_parametro_que_se_guarda_se_recibe_por_valor() {
+        let fuente = "función envolver(l: Lista[Entero]) -> Lista[Lista[Entero]]:\n    regresa [l]\nfunción principal():\n    imprimir(envolver([1]))\n";
+        assert!(rust(fuente).contains("fn cul_envolver(mut l: CulebraLista<i64>)"));
+    }
+
+    #[test]
     fn dentro_de_un_ciclo_la_lectura_se_cuenta() {
         let generado = en_principal(
             "    a = [1]\n    para i en rango(3):\n        b = a\n        imprimir(b)\n",
@@ -1827,7 +1887,8 @@ mod pruebas {
 
     #[test]
     fn no_se_mueve_lo_que_se_presta_en_la_misma_sentencia() {
-        let fuente = "función f(t: Texto, u: Texto) -> Texto:\n    regresa t + u\nfunción principal():\n    a = \"x\"\n    imprimir(f(a + \"y\", a))\n";
+        // `f` guarda sus parámetros, así que los recibe por valor.
+        let fuente = "función f(t: Texto, u: Texto) -> Lista[Texto]:\n    regresa [t, u]\nfunción principal():\n    a = \"x\"\n    imprimir(f(a + \"y\", a))\n";
         let generado = rust(fuente);
         assert!(generado.contains(r#"cul_f(culebra_unir(&a, &Rc::<str>::from("y")), a.clone())"#));
     }
