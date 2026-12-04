@@ -44,6 +44,17 @@ impl Definiciones {
 
 pub fn revisar(programa: &ast::Programa) -> Result<ir::Programa, Error> {
     let definiciones = revisar_definiciones(programa)?;
+    let mut modulos = HashSet::new();
+    for uso in &programa.usos {
+        let ruta = uso.ruta.join("::");
+        if ruta != "es::archivo" {
+            return Err(
+                Error::nuevo(format!("no existe el módulo {ruta}"), uso.posicion)
+                    .con_ayuda("por ahora el único módulo es es::archivo"),
+            );
+        }
+        modulos.insert("archivo".to_string());
+    }
 
     let mut firmas: HashMap<String, Firma> = HashMap::new();
     for funcion in &programa.funciones {
@@ -123,6 +134,7 @@ pub fn revisar(programa: &ast::Programa) -> Result<ir::Programa, Error> {
         let mut revisor = Revisor {
             firmas: &firmas,
             definiciones: &definiciones,
+            modulos: &modulos,
             retorno: firma.retorno.clone(),
             ambitos: vec![firma.parametros.iter().cloned().collect()],
             cerradas: HashMap::new(),
@@ -269,6 +281,8 @@ struct Firma {
 struct Revisor<'a> {
     firmas: &'a HashMap<String, Firma>,
     definiciones: &'a Definiciones,
+    /// Los módulos traídos con `usar`.
+    modulos: &'a HashSet<String>,
     retorno: Tipo,
     /// Variables visibles, del ámbito más externo (los parámetros) al más interno.
     ambitos: Vec<HashMap<String, Tipo>>,
@@ -295,15 +309,14 @@ impl Revisor<'_> {
         sentencias.iter().map(|s| self.sentencia(s)).collect()
     }
 
-    /// Un bloque de ciclo con su variable ya declarada.
+    /// Un bloque de ciclo con sus variables ya declaradas.
     fn bloque_de_ciclo(
         &mut self,
-        variable: &str,
-        tipo: Tipo,
+        variables: Vec<(String, Tipo)>,
         cuerpo: &[ast::Sentencia],
     ) -> Result<Vec<ir::Sentencia>, Error> {
         self.ciclos += 1;
-        let cuerpo = self.bloque_con(vec![(variable.to_string(), tipo)], cuerpo);
+        let cuerpo = self.bloque_con(variables, cuerpo);
         self.ciclos -= 1;
         cuerpo
     }
@@ -605,11 +618,11 @@ impl Revisor<'_> {
                 }
             }
             ast::Sentencia::Para {
-                variable,
+                variables,
                 iterable,
                 cuerpo,
                 ..
-            } => self.para(variable, iterable, cuerpo)?,
+            } => self.para(variables, iterable, cuerpo)?,
             ast::Sentencia::Regresa { valor, posicion } => {
                 self.regresa(valor.as_ref(), *posicion)?
             }
@@ -779,6 +792,22 @@ impl Revisor<'_> {
         posicion: Posicion,
     ) -> Result<FormaSentencia, Error> {
         let objeto_ir = self.valor(objeto)?;
+        if let Tipo::Diccionario(clave, valor_tipo) = &objeto_ir.tipo {
+            let clave = self.clave(indice, clave)?;
+            let valor_tipo = (**valor_tipo).clone();
+            let valor = self.valor_a_guardar(
+                &valor_tipo,
+                operador,
+                valor,
+                posicion,
+                "cada valor del diccionario",
+            )?;
+            return Ok(FormaSentencia::AsignarIndice {
+                objeto: objeto_ir,
+                indice: clave,
+                valor,
+            });
+        }
         let elemento = match &objeto_ir.tipo {
             Tipo::Lista(elemento) => (**elemento).clone(),
             Tipo::Texto => {
@@ -836,7 +865,7 @@ impl Revisor<'_> {
 
     fn para(
         &mut self,
-        variable: &str,
+        variables: &[String],
         iterable: &ast::Expresion,
         cuerpo: &[ast::Sentencia],
     ) -> Result<FormaSentencia, Error> {
@@ -847,38 +876,38 @@ impl Revisor<'_> {
         } = iterable
             && nombre == "rango"
         {
-            return self.para_rango(variable, argumentos, *posicion, cuerpo);
+            let (inicio, fin, paso) = self.argumentos_de_rango(argumentos, *posicion)?;
+            let [variable] = variables else {
+                return Err(Error::nuevo(
+                    "un rango se recorre con una sola variable",
+                    *posicion,
+                ));
+            };
+            let cuerpo = self.bloque_de_ciclo(vec![(variable.clone(), Tipo::Entero)], cuerpo)?;
+            return Ok(FormaSentencia::Para {
+                variable: variable.clone(),
+                inicio,
+                fin,
+                paso,
+                cuerpo,
+            });
         }
         let coleccion = self.valor(iterable)?;
-        let tipo = match &coleccion.tipo {
-            Tipo::Lista(elemento) => (**elemento).clone(),
-            Tipo::Texto => Tipo::Texto,
-            otro => {
-                return Err(Error::nuevo(
-                    format!(
-                        "para recorre un rango, una Lista o un Texto, y esto es {}",
-                        otro.nombre()
-                    ),
-                    iterable.posicion(),
-                )
-                .con_ayuda("por ejemplo: para i en rango(10): o para x en lista:"));
-            }
-        };
-        let cuerpo = self.bloque_de_ciclo(variable, tipo, cuerpo)?;
+        let declaradas = variables_de_recorrido(&coleccion.tipo, variables, iterable.posicion())?;
+        let cuerpo = self.bloque_de_ciclo(declaradas, cuerpo)?;
         Ok(FormaSentencia::ParaEn {
-            variable: variable.to_string(),
+            variables: variables.to_vec(),
             coleccion,
             cuerpo,
         })
     }
 
-    fn para_rango(
+    #[allow(clippy::type_complexity)]
+    fn argumentos_de_rango(
         &mut self,
-        variable: &str,
         argumentos: &[ast::Argumento],
         posicion: Posicion,
-        cuerpo: &[ast::Sentencia],
-    ) -> Result<FormaSentencia, Error> {
+    ) -> Result<(ir::Expresion, ir::Expresion, Option<ir::Expresion>), Error> {
         let mut valores = Vec::new();
         for argumento in sin_nombres("rango", argumentos)? {
             let valor = self.valor(argumento)?;
@@ -912,14 +941,60 @@ impl Revisor<'_> {
                 ));
             }
         };
-        let fin = fin.unwrap_or_else(cero);
-        let cuerpo = self.bloque_de_ciclo(variable, Tipo::Entero, cuerpo)?;
-        Ok(FormaSentencia::Para {
-            variable: variable.to_string(),
-            inicio,
-            fin,
-            paso,
-            cuerpo,
+        Ok((inicio, fin.unwrap_or_else(cero), paso))
+    }
+
+    fn comprension(
+        &mut self,
+        elemento: &ast::Expresion,
+        variables: &[String],
+        coleccion: &ast::Expresion,
+        condicion: Option<&ast::Expresion>,
+    ) -> Result<ir::Expresion, Error> {
+        let (fuente, declaradas) = match coleccion {
+            ast::Expresion::Llamada {
+                nombre,
+                argumentos,
+                posicion,
+            } if nombre == "rango" => {
+                let (inicio, fin, paso) = self.argumentos_de_rango(argumentos, *posicion)?;
+                let [variable] = variables else {
+                    return Err(Error::nuevo(
+                        "un rango se recorre con una sola variable",
+                        *posicion,
+                    ));
+                };
+                (
+                    ir::Fuente::Rango { inicio, fin, paso },
+                    vec![(variable.clone(), Tipo::Entero)],
+                )
+            }
+            _ => {
+                let valor = self.valor(coleccion)?;
+                let declaradas =
+                    variables_de_recorrido(&valor.tipo, variables, coleccion.posicion())?;
+                (ir::Fuente::Coleccion(valor), declaradas)
+            }
+        };
+        self.ambitos.push(declaradas.into_iter().collect());
+        let resultado = (|| {
+            let condicion = match condicion {
+                Some(condicion) => Some(Box::new(self.condicion(condicion)?)),
+                None => None,
+            };
+            let elemento = self.valor(elemento)?;
+            Ok::<_, Error>((elemento, condicion))
+        })();
+        self.ambitos.pop();
+        let (elemento, condicion) = resultado?;
+        Ok(ir::Expresion {
+            tipo: Tipo::Lista(Box::new(elemento.tipo.clone())),
+            forma: FormaExpresion::Comprension {
+                elemento: Box::new(elemento),
+                variables: variables.to_vec(),
+                fuente: Box::new(fuente),
+                condicion,
+            },
         })
     }
 
@@ -985,6 +1060,85 @@ impl Revisor<'_> {
             ));
         }
         Ok(valor)
+    }
+
+    fn clave(&mut self, clave: &ast::Expresion, tipo: &Tipo) -> Result<ir::Expresion, Error> {
+        let valor = self.valor_con(clave, Some(tipo))?;
+        convertir(valor, tipo).map_err(|valor| {
+            Error::nuevo(
+                format!(
+                    "las claves de este diccionario son {} y esta es {}",
+                    tipo.nombre(),
+                    valor.tipo.nombre()
+                ),
+                clave.posicion(),
+            )
+        })
+    }
+
+    fn diccionario(
+        &mut self,
+        pares: &[(ast::Expresion, ast::Expresion)],
+        posicion: Posicion,
+        esperado: Option<&Tipo>,
+    ) -> Result<ir::Expresion, Error> {
+        let (clave_esperada, valor_esperado) = match esperado {
+            Some(Tipo::Diccionario(clave, valor)) => {
+                (Some((**clave).clone()), Some((**valor).clone()))
+            }
+            _ => (None, None),
+        };
+        if pares.is_empty() {
+            let (Some(clave), Some(valor)) = (clave_esperada, valor_esperado) else {
+                return Err(Error::nuevo("no sé de qué tipo es este diccionario vacío", posicion)
+                    .con_ayuda("créalo con su tipo, por ejemplo: conteos = Diccionario[Texto, Entero]()"));
+            };
+            return Ok(ir::Expresion {
+                tipo: Tipo::Diccionario(Box::new(clave), Box::new(valor)),
+                forma: FormaExpresion::Diccionario(Vec::new()),
+            });
+        }
+        let mut claves = Vec::new();
+        let mut valores = Vec::new();
+        for (clave, valor) in pares {
+            claves.push(self.valor_con(clave, clave_esperada.as_ref())?);
+            valores.push(self.valor_con(valor, valor_esperado.as_ref())?);
+        }
+        let comun = |valores: &[ir::Expresion], esperado: Option<Tipo>| match esperado {
+            Some(tipo) => tipo,
+            None if valores.iter().all(|v| v.tipo.es_numero())
+                && valores.iter().any(|v| v.tipo == Tipo::Decimal) =>
+            {
+                Tipo::Decimal
+            }
+            None => valores[0].tipo.clone(),
+        };
+        let tipo_clave = comun(&claves, clave_esperada);
+        let tipo_valor = comun(&valores, valor_esperado);
+        validar_clave(&tipo_clave, pares[0].0.posicion())?;
+        let mut revisados = Vec::new();
+        for ((clave, valor), (clave_ast, valor_ast)) in claves.into_iter().zip(valores).zip(pares) {
+            let mismo = |valor: ir::Expresion, tipo: &Tipo, ast: &ast::Expresion, que: &str| {
+                convertir(valor, tipo).map_err(|valor| {
+                    Error::nuevo(
+                        format!(
+                            "todas las {que} de un diccionario deben ser del mismo tipo: se esperaba {} y esta es {}",
+                            tipo.nombre(),
+                            valor.tipo.nombre()
+                        ),
+                        ast.posicion(),
+                    )
+                })
+            };
+            revisados.push((
+                mismo(clave, &tipo_clave, clave_ast, "claves")?,
+                mismo(valor, &tipo_valor, valor_ast, "valores")?,
+            ));
+        }
+        Ok(ir::Expresion {
+            tipo: Tipo::Diccionario(Box::new(tipo_clave), Box::new(tipo_valor)),
+            forma: FormaExpresion::Diccionario(revisados),
+        })
     }
 
     fn valor(&mut self, expresion: &ast::Expresion) -> Result<ir::Expresion, Error> {
@@ -1083,9 +1237,12 @@ impl Revisor<'_> {
             }
             ast::Expresion::Indice { objeto, indice, .. } => {
                 let objeto_ir = self.valor(objeto)?;
-                let tipo = match &objeto_ir.tipo {
-                    Tipo::Lista(elemento) => (**elemento).clone(),
-                    Tipo::Texto => Tipo::Texto,
+                let (tipo, indice) = match &objeto_ir.tipo {
+                    Tipo::Lista(elemento) => ((**elemento).clone(), self.indice(indice)?),
+                    Tipo::Texto => (Tipo::Texto, self.indice(indice)?),
+                    Tipo::Diccionario(clave, valor) => {
+                        ((**valor).clone(), self.clave(indice, clave)?)
+                    }
                     otro => {
                         return Err(Error::nuevo(
                             format!("un {} no tiene elementos para leer con [ ]", otro.nombre()),
@@ -1093,7 +1250,6 @@ impl Revisor<'_> {
                         ));
                     }
                 };
-                let indice = self.indice(indice)?;
                 (
                     tipo,
                     FormaExpresion::Indice {
@@ -1106,6 +1262,24 @@ impl Revisor<'_> {
                 elementos,
                 posicion,
             } => return self.lista(elementos, *posicion, esperado),
+            ast::Expresion::Diccionario { pares, posicion } => {
+                return self.diccionario(pares, *posicion, esperado);
+            }
+            ast::Expresion::Comprension {
+                elemento,
+                variables,
+                coleccion,
+                condicion,
+                ..
+            } => {
+                return self.comprension(elemento, variables, coleccion, condicion.as_deref());
+            }
+            ast::Expresion::Funcion { posicion, .. } => {
+                return Err(Error::nuevo(
+                    "una función anónima solo se puede usar en ordenar(por = ...)",
+                    *posicion,
+                ));
+            }
             ast::Expresion::Nada { posicion } => match esperado {
                 Some(tipo @ Tipo::Opcion(_)) => (tipo.clone(), FormaExpresion::Nada),
                 _ => {
@@ -1173,7 +1347,17 @@ impl Revisor<'_> {
                     )
                     .con_ayuda("para crearla con elementos escribe una lista: [1, 2, 3]"));
                 }
-                (tipo, FormaExpresion::Lista(Vec::new()))
+                let forma = match tipo {
+                    Tipo::Diccionario(..) => FormaExpresion::Diccionario(Vec::new()),
+                    Tipo::Lista(_) => FormaExpresion::Lista(Vec::new()),
+                    ref otro => {
+                        return Err(Error::nuevo(
+                            format!("{}() no se puede crear así", otro.nombre()),
+                            *posicion,
+                        ));
+                    }
+                };
+                (tipo, forma)
             }
             ast::Expresion::Unaria {
                 operador,
@@ -1411,10 +1595,13 @@ impl Revisor<'_> {
             }
             "longitud" => {
                 let valor = un_argumento(valores)?;
-                if !matches!(valor.tipo, Tipo::Texto | Tipo::Lista(_)) {
+                if !matches!(
+                    valor.tipo,
+                    Tipo::Texto | Tipo::Lista(_) | Tipo::Diccionario(..)
+                ) {
                     return Err(Error::nuevo(
                         format!(
-                            "longitud recibe un Texto o una Lista y le diste un {}",
+                            "longitud recibe un Texto, una Lista o un Diccionario y le diste un {}",
                             valor.tipo.nombre()
                         ),
                         posicion,
@@ -1685,8 +1872,30 @@ impl Revisor<'_> {
         if let Some(enumeracion) = self.enumeracion_nombrada(objeto) {
             return self.variante(&enumeracion, nombre, Some(argumentos), posicion);
         }
+        if let ast::Expresion::Variable {
+            nombre: modulo,
+            posicion: posicion_modulo,
+        } = objeto
+            && modulo == "archivo"
+            && self.buscar(modulo).is_none()
+        {
+            if !self.modulos.contains(modulo) {
+                return Err(
+                    Error::nuevo("no existe la variable 'archivo'", *posicion_modulo).con_ayuda(
+                        "para leer archivos escribe usar es::archivo al inicio del programa",
+                    ),
+                );
+            }
+            return self.funcion_de_archivo(nombre, argumentos, posicion);
+        }
         let objeto = self.valor(objeto)?;
         let canonico = sin_acentos(nombre);
+        if canonico == "ordenar"
+            && matches!(objeto.tipo, Tipo::Lista(_))
+            && argumentos.iter().any(|a| a.nombre.is_some())
+        {
+            return self.ordenar_con(objeto, argumentos, posicion);
+        }
         let argumentos = sin_nombres(nombre, argumentos)?;
         let entero = Tipo::Entero;
         let texto = Tipo::Texto;
@@ -1717,6 +1926,7 @@ impl Revisor<'_> {
                     ("invertir" | "limpiar", _) => (vec![], Tipo::Nada),
                     ("copiar", _) => (vec![], objeto.tipo.clone()),
                     ("posicion" | "contar", _) => (vec![elemento], Tipo::Entero),
+                    ("tomar", _) => (vec![&entero], objeto.tipo.clone()),
                     _ => return Err(metodo_desconocido(&objeto.tipo, nombre, posicion)),
                 }
             }
@@ -1730,6 +1940,19 @@ impl Revisor<'_> {
                 ("unir", _) => (vec![&lista_de_textos], Tipo::Texto),
                 _ => return Err(metodo_desconocido(&objeto.tipo, nombre, posicion)),
             },
+            (Tipo::Diccionario(clave, valor), metodo) => {
+                let (clave, valor) = (&**clave, &**valor);
+                match (metodo, argumentos.len()) {
+                    ("obtener", 1) => (vec![clave], Tipo::Opcion(Box::new(valor.clone()))),
+                    ("obtener", _) => (vec![clave, valor], valor.clone()),
+                    ("claves", _) => (vec![], Tipo::Lista(Box::new(clave.clone()))),
+                    ("valores", _) => (vec![], Tipo::Lista(Box::new(valor.clone()))),
+                    ("quitar", _) => (vec![clave], valor.clone()),
+                    ("limpiar", _) => (vec![], Tipo::Nada),
+                    ("copiar", _) => (vec![], objeto.tipo.clone()),
+                    _ => return Err(metodo_desconocido(&objeto.tipo, nombre, posicion)),
+                }
+            }
             (Tipo::Opcion(valor) | Tipo::Resultado(valor, _), metodo) => {
                 let valor = &**valor;
                 match (metodo, &objeto.tipo) {
@@ -1778,6 +2001,144 @@ impl Revisor<'_> {
         })
     }
 
+    /// `lista.ordenar(por = x => clave, descendente = verdadero)`.
+    fn ordenar_con(
+        &mut self,
+        lista: ir::Expresion,
+        argumentos: &[ast::Argumento],
+        posicion: Posicion,
+    ) -> Result<ir::Expresion, Error> {
+        let Tipo::Lista(elemento) = lista.tipo.clone() else {
+            unreachable!("solo se ordena una Lista");
+        };
+        let mut clave = None;
+        let mut descendente = None;
+        for argumento in argumentos {
+            match argumento.nombre.as_deref() {
+                Some("por") => {
+                    let ast::Expresion::Funcion {
+                        parametro, cuerpo, ..
+                    } = &argumento.valor
+                    else {
+                        return Err(Error::nuevo(
+                            "por recibe una función anónima",
+                            argumento.valor.posicion(),
+                        )
+                        .con_ayuda("por ejemplo: ordenar(por = p => p.edad)"));
+                    };
+                    self.ambitos
+                        .push(HashMap::from([(parametro.clone(), (*elemento).clone())]));
+                    let cuerpo_ir = self.valor(cuerpo);
+                    self.ambitos.pop();
+                    let cuerpo_ir = cuerpo_ir?;
+                    if !matches!(
+                        cuerpo_ir.tipo,
+                        Tipo::Entero | Tipo::Decimal | Tipo::Texto | Tipo::Booleano
+                    ) {
+                        return Err(Error::nuevo(
+                            format!(
+                                "no se puede ordenar por un {}; la clave debe ser un número, un Texto o un Booleano",
+                                cuerpo_ir.tipo.nombre()
+                            ),
+                            cuerpo.posicion(),
+                        ));
+                    }
+                    clave = Some((parametro.clone(), Box::new(cuerpo_ir)));
+                }
+                Some("descendente") => {
+                    descendente = Some(self.condicion(&argumento.valor)?);
+                }
+                Some(otro) => {
+                    return Err(Error::nuevo(
+                        format!("ordenar no tiene un argumento llamado '{otro}'"),
+                        argumento.posicion,
+                    )
+                    .con_ayuda("los que tiene son: por, descendente"));
+                }
+                None => {
+                    return Err(Error::nuevo(
+                        "ordenar solo recibe argumentos con nombre",
+                        argumento.posicion,
+                    )
+                    .con_ayuda(
+                        "por ejemplo: ordenar(por = p => p.edad, descendente = verdadero)",
+                    ));
+                }
+            }
+        }
+        if clave.is_none()
+            && !matches!(
+                *elemento,
+                Tipo::Entero | Tipo::Decimal | Tipo::Texto | Tipo::Booleano
+            )
+        {
+            return Err(Error::nuevo(
+                format!("una lista de {} se ordena con una clave", elemento.nombre()),
+                posicion,
+            )
+            .con_ayuda("por ejemplo: ordenar(por = x => x.nombre)"));
+        }
+        let descendente = descendente.unwrap_or(ir::Expresion {
+            tipo: Tipo::Booleano,
+            forma: FormaExpresion::Booleano(false),
+        });
+        Ok(ir::Expresion {
+            tipo: Tipo::Nada,
+            forma: FormaExpresion::Ordenar {
+                lista: Box::new(lista),
+                clave,
+                descendente: Box::new(descendente),
+            },
+        })
+    }
+
+    fn funcion_de_archivo(
+        &mut self,
+        nombre: &str,
+        argumentos: &[ast::Argumento],
+        posicion: Posicion,
+    ) -> Result<ir::Expresion, Error> {
+        let canonico = sin_acentos(nombre);
+        let retorno = match canonico.as_str() {
+            "lineas" => Tipo::Lista(Box::new(Tipo::Texto)),
+            "leer" => Tipo::Texto,
+            _ => {
+                return Err(Error::nuevo(
+                    format!("el módulo archivo no tiene la función '{nombre}'"),
+                    posicion,
+                )
+                .con_ayuda("sus funciones son: leer, líneas"));
+            }
+        };
+        let argumentos = sin_nombres(nombre, argumentos)?;
+        let [ruta] = argumentos.as_slice() else {
+            return Err(Error::nuevo(
+                format!(
+                    "archivo.{nombre} recibe 1 argumento y le diste {}",
+                    argumentos.len()
+                ),
+                posicion,
+            ));
+        };
+        let ruta_ir = self.valor(ruta)?;
+        if ruta_ir.tipo != Tipo::Texto {
+            return Err(Error::nuevo(
+                format!(
+                    "la ruta del archivo debe ser un Texto y es {}",
+                    ruta_ir.tipo.nombre()
+                ),
+                ruta.posicion(),
+            ));
+        }
+        Ok(ir::Expresion {
+            tipo: retorno,
+            forma: FormaExpresion::Archivo {
+                funcion: canonico,
+                argumentos: vec![ruta_ir],
+            },
+        })
+    }
+
     fn buscar(&self, nombre: &str) -> Option<Tipo> {
         self.ambitos
             .iter()
@@ -1816,6 +2177,38 @@ impl Revisor<'_> {
     }
 }
 
+/// Las variables de un `para` (o comprensión) que recorre un valor de tipo `tipo`.
+fn variables_de_recorrido(
+    tipo: &Tipo,
+    variables: &[String],
+    posicion: Posicion,
+) -> Result<Vec<(String, Tipo)>, Error> {
+    match (tipo, variables) {
+        (Tipo::Lista(elemento), [variable]) => Ok(vec![(variable.clone(), (**elemento).clone())]),
+        (Tipo::Texto, [variable]) => Ok(vec![(variable.clone(), Tipo::Texto)]),
+        (Tipo::Diccionario(clave, _), [variable]) => {
+            Ok(vec![(variable.clone(), (**clave).clone())])
+        }
+        (Tipo::Diccionario(clave, valor), [primera, segunda]) => Ok(vec![
+            (primera.clone(), (**clave).clone()),
+            (segunda.clone(), (**valor).clone()),
+        ]),
+        (Tipo::Lista(_) | Tipo::Texto, _) => Err(Error::nuevo(
+            "con dos variables, para recorre un Diccionario",
+            posicion,
+        )
+        .con_ayuda("para una Lista usa una sola variable: para x en lista:")),
+        (otro, _) => Err(Error::nuevo(
+            format!(
+                "para recorre un rango, una Lista, un Texto o un Diccionario, y esto es {}",
+                otro.nombre()
+            ),
+            posicion,
+        )
+        .con_ayuda("por ejemplo: para i en rango(10): o para x en lista:")),
+    }
+}
+
 /// Un valor con el que se puede crear una variable de ese tipo, para las sugerencias.
 fn valor_inicial(tipo: &Tipo) -> Option<String> {
     Some(match tipo {
@@ -1825,6 +2218,7 @@ fn valor_inicial(tipo: &Tipo) -> Option<String> {
         Tipo::Booleano => "falso".to_string(),
         Tipo::Lista(_) => format!("{}()", tipo.nombre()),
         Tipo::Opcion(_) => "nada".to_string(),
+        Tipo::Diccionario(..) => format!("{}()", tipo.nombre()),
         Tipo::Nada | Tipo::Estructura(_) | Tipo::Enumeracion(_) | Tipo::Resultado(..) => {
             return None;
         }
@@ -1834,12 +2228,13 @@ fn valor_inicial(tipo: &Tipo) -> Option<String> {
 fn metodo_desconocido(tipo: &Tipo, nombre: &str, posicion: Posicion) -> Error {
     let disponibles = match tipo {
         Tipo::Lista(_) => {
-            "agregar, sacar, insertar, ordenar, invertir, limpiar, copiar, posicion, contar"
+            "agregar, sacar, insertar, ordenar, invertir, limpiar, copiar, posicion, contar, tomar"
         }
         Tipo::Texto => {
             "minúsculas, mayúsculas, recortar, separar, reemplazar, empieza_con, termina_con, buscar, contar, unir"
         }
         Tipo::Opcion(_) => "es_algo, es_nada, valor, valor_o",
+        Tipo::Diccionario(..) => "obtener, claves, valores, quitar, limpiar, copiar",
         Tipo::Resultado(..) => "es_ok, es_error, valor, valor_o",
         _ => {
             return Error::nuevo(format!("un {} no tiene métodos", tipo.nombre()), posicion);
@@ -1935,10 +2330,13 @@ fn tipo_escrito(tipo: &ast::TipoEscrito, definiciones: &Definiciones) -> Result<
                     .unwrap_or_else(|_| unreachable!("se revisó la cantidad"));
             Ok(Tipo::Resultado(Box::new(valor), Box::new(error)))
         }
-        "Diccionario" => Err(Error::nuevo(
-            format!("el tipo {} todavía no existe en Culebra", tipo.nombre),
-            tipo.posicion,
-        )),
+        "Diccionario" => {
+            let [clave, valor] =
+                <[Tipo; 2]>::try_from(argumentos(2, "Diccionario[Texto, Entero]")?)
+                    .unwrap_or_else(|_| unreachable!("se revisó la cantidad"));
+            validar_clave(&clave, tipo.posicion)?;
+            Ok(Tipo::Diccionario(Box::new(clave), Box::new(valor)))
+        }
         nombre if definiciones.estructuras.contains_key(nombre) => {
             sin_argumentos(Tipo::Estructura(nombre.to_string()))
         }
@@ -1949,6 +2347,19 @@ fn tipo_escrito(tipo: &ast::TipoEscrito, definiciones: &Definiciones) -> Result<
             Error::nuevo(format!("no conozco el tipo '{otro}'"), tipo.posicion)
                 .con_ayuda("los tipos disponibles son Entero, Decimal, Texto, Booleano, Lista[...], Opción[...], Resultado[...] y los tipos de tu programa"),
         ),
+    }
+}
+
+/// Solo los valores que se comparan exactamente sirven como clave de un diccionario.
+fn validar_clave(tipo: &Tipo, posicion: Posicion) -> Result<(), Error> {
+    if matches!(tipo, Tipo::Entero | Tipo::Texto | Tipo::Booleano) {
+        Ok(())
+    } else {
+        Err(Error::nuevo(
+            format!("un {} no puede ser clave de un diccionario", tipo.nombre()),
+            posicion,
+        )
+        .con_ayuda("las claves pueden ser Entero, Texto o Booleano"))
     }
 }
 
@@ -2006,10 +2417,12 @@ fn binaria(
 
     let resultado = match operador {
         O::En | O::NoEn => match &b {
-            Tipo::Lista(elemento) => match convertir(izquierda, elemento) {
-                Ok(izquierda) => Some(construir(Tipo::Booleano, izquierda, derecha)),
-                Err(_) => None,
-            },
+            Tipo::Lista(elemento) | Tipo::Diccionario(elemento, _) => {
+                match convertir(izquierda, elemento) {
+                    Ok(izquierda) => Some(construir(Tipo::Booleano, izquierda, derecha)),
+                    Err(_) => None,
+                }
+            }
             Tipo::Texto if a == Tipo::Texto => Some(construir(Tipo::Booleano, izquierda, derecha)),
             _ => None,
         },
@@ -2053,7 +2466,7 @@ fn binaria(
         } else if matches!(operador, O::Y | O::O) {
             error = error.con_ayuda("y y o unen condiciones Booleanas, por ejemplo: x > 0 y x < 10");
         } else if matches!(operador, O::En | O::NoEn) {
-            error = error.con_ayuda("en busca un elemento en una Lista o un texto dentro de otro Texto");
+            error = error.con_ayuda("en busca un elemento en una Lista, una clave en un Diccionario o un texto dentro de otro Texto");
         }
         error
     })
@@ -2386,6 +2799,54 @@ mod pruebas {
         assert_eq!(
             error(&en_principal("    x: Texto = 1\n")),
             "la variable 'x' es Texto y le quieres guardar un Entero"
+        );
+    }
+
+    #[test]
+    fn para_con_dos_variables_sobre_una_lista() {
+        assert_eq!(
+            error(&en_principal(
+                "    para a, b en [1, 2]:\n        imprimir(a)\n"
+            )),
+            "con dos variables, para recorre un Diccionario"
+        );
+    }
+
+    #[test]
+    fn clave_de_otro_tipo() {
+        assert_eq!(
+            error(&en_principal("    d = {\"a\": 1}\n    imprimir(d[1])\n")),
+            "las claves de este diccionario son Texto y esta es Entero"
+        );
+    }
+
+    #[test]
+    fn la_variable_de_una_comprension_no_sale_de_ella() {
+        assert_eq!(
+            error(&en_principal(
+                "    l = [x para x en rango(3)]\n    imprimir(x)\n"
+            )),
+            "no existe la variable 'x'"
+        );
+    }
+
+    #[test]
+    fn ordenar_por_algo_que_no_se_compara() {
+        assert_eq!(
+            error(&en_principal(
+                "    l = [[1], [2]]\n    l.ordenar(por = x => x)\n"
+            )),
+            "no se puede ordenar por un Lista[Entero]; la clave debe ser un número, un Texto o un Booleano"
+        );
+    }
+
+    #[test]
+    fn diccionario_vacio_toma_el_tipo_escrito() {
+        assert!(
+            revisar_fuente(&en_principal(
+                "    d: Diccionario[Texto, Decimal] = {}\n    d[\"a\"] = 1\n"
+            ))
+            .is_ok()
         );
     }
 

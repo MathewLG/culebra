@@ -1,7 +1,7 @@
 //! Análisis sintáctico: convierte los tokens en el árbol del programa.
 //!
 //! ```text
-//! programa   = { función | estructura | enumeración }
+//! programa   = { "usar" NOMBRE { "::" NOMBRE } | función | estructura | enumeración }
 //! estructura = "estructura" NOMBRE ":" NuevaLinea Indentar { NOMBRE ":" TIPO NuevaLinea } Desindentar
 //! enumeración = "enumeración" NOMBRE ":" NuevaLinea Indentar { variante NuevaLinea } Desindentar
 //! variante   = NOMBRE [ "(" parámetro { "," parámetro } ")" ]
@@ -11,7 +11,7 @@
 //! bloque     = NuevaLinea Indentar { sentencia } Desindentar
 //! sentencia  = "si" expresión ":" bloque { "sino" "si" expresión ":" bloque } [ "sino" ":" bloque ]
 //!            | "mientras" expresión ":" bloque
-//!            | "para" NOMBRE "en" expresión ":" bloque
+//!            | "para" NOMBRE [ "," NOMBRE ] "en" expresión ":" bloque
 //!            | "regresa" [ expresión ] NuevaLinea
 //!            | "romper" NuevaLinea | "continuar" NuevaLinea
 //!            | "coincidir" expresión ":" NuevaLinea Indentar { "caso" patrón ":" bloque } Desindentar
@@ -20,6 +20,10 @@
 //!            | expresión NuevaLinea
 //! destino    = NOMBRE | expresión "[" expresión "]" | expresión "." NOMBRE
 //! patrón     = "_" | "nada" | literal | NOMBRE [ "." NOMBRE ] [ "(" enlace { "," enlace } ")" ]
+//! valores    = "[" [ expresión { "," expresión } ] "]"
+//!            | "[" expresión "para" NOMBRE [ "," NOMBRE ] "en" expresión [ "si" expresión ] "]"
+//!            | "{" [ expresión ":" expresión { "," expresión ":" expresión } ] "}"
+//!            | NOMBRE "=>" expresión
 //! ```
 //!
 //! Las expresiones siguen esta precedencia, de menor a mayor: `o`, `y`, `no`, comparaciones
@@ -28,7 +32,7 @@
 
 use crate::ast::{
     Argumento, Caso, Destino, Enumeracion, Estructura, Expresion, Funcion, OperadorBinario,
-    OperadorUnario, Parametro, ParteTexto, Patron, Programa, Sentencia, TipoEscrito, Variante,
+    OperadorUnario, Parametro, ParteTexto, Patron, Programa, Sentencia, TipoEscrito, Uso, Variante,
 };
 use crate::error::{Error, Posicion};
 use crate::lexico::{self, Tipo, Token};
@@ -48,6 +52,7 @@ impl Analizador<'_> {
         let mut funciones = Vec::new();
         let mut estructuras = Vec::new();
         let mut enumeraciones = Vec::new();
+        let mut usos = Vec::new();
         loop {
             match self.ver().tipo {
                 Tipo::Fin => break,
@@ -55,6 +60,17 @@ impl Analizador<'_> {
                 Tipo::Funcion => funciones.push(self.funcion()?),
                 Tipo::Estructura => estructuras.push(self.estructura()?),
                 Tipo::Enumeracion => enumeraciones.push(self.enumeracion()?),
+                Tipo::Usar => {
+                    let posicion = self.ver().posicion;
+                    self.avanzar();
+                    let mut ruta = vec![self.nombre("el nombre de un módulo, como es::archivo")?];
+                    while self.ver().tipo == Tipo::DobleDosPuntos {
+                        self.avanzar();
+                        ruta.push(self.nombre("el nombre de un módulo después de ::")?);
+                    }
+                    self.esperar(Tipo::NuevaLinea, "el fin de la línea de usar")?;
+                    usos.push(Uso { ruta, posicion });
+                }
                 _ => {
                     return Err(Error::nuevo(
                         format!("esperaba una función y encontré {}", describir(&self.ver().tipo)),
@@ -65,6 +81,7 @@ impl Analizador<'_> {
             }
         }
         Ok(Programa {
+            usos,
             estructuras,
             enumeraciones,
             funciones,
@@ -281,13 +298,12 @@ impl Analizador<'_> {
             }
             Tipo::Para => {
                 self.avanzar();
-                let variable = self.nombre("el nombre de la variable del para")?;
-                self.esperar(Tipo::En, "la palabra en, como en: para i en rango(10)")?;
+                let variables = self.variables_de_para()?;
                 let iterable = self.expresion()?;
                 self.esperar(Tipo::DosPuntos, "':' al final del para")?;
                 let cuerpo = self.bloque("el para")?;
                 Ok(Sentencia::Para {
-                    variable,
+                    variables,
                     iterable,
                     cuerpo,
                     posicion,
@@ -370,6 +386,17 @@ impl Analizador<'_> {
                 })
             }
         }
+    }
+
+    /// `x en` o `clave, valor en`, en un `para` o en una comprensión.
+    fn variables_de_para(&mut self) -> Result<Vec<String>, Error> {
+        let mut variables = vec![self.nombre("el nombre de la variable del para")?];
+        if self.ver().tipo == Tipo::Coma {
+            self.avanzar();
+            variables.push(self.nombre("el nombre de la segunda variable del para")?);
+        }
+        self.esperar(Tipo::En, "la palabra en, como en: para i en rango(10)")?;
+        Ok(variables)
     }
 
     fn coincidir(&mut self) -> Result<Sentencia, Error> {
@@ -504,6 +531,20 @@ impl Analizador<'_> {
     }
 
     fn expresion(&mut self) -> Result<Expresion, Error> {
+        if let (Tipo::Identificador(parametro), Tipo::FlechaDoble) =
+            (&self.ver().tipo, &self.ver_siguiente().tipo)
+        {
+            let parametro = parametro.clone();
+            let posicion = self.ver().posicion;
+            self.avanzar();
+            self.avanzar();
+            let cuerpo = self.expresion()?;
+            return Ok(Expresion::Funcion {
+                parametro,
+                cuerpo: Box::new(cuerpo),
+                posicion,
+            });
+        }
         self.o()
     }
 
@@ -704,6 +745,7 @@ impl Analizador<'_> {
                 self.avanzar();
                 Ok(Expresion::Nada { posicion })
             }
+            Tipo::LlaveIzq => self.diccionario(),
             Tipo::Verdadero | Tipo::Falso => {
                 self.avanzar();
                 Ok(Expresion::Booleano {
@@ -757,6 +799,9 @@ impl Analizador<'_> {
                 let mut elementos = Vec::new();
                 while self.ver().tipo != Tipo::CorcheteDer {
                     elementos.push(self.expresion()?);
+                    if elementos.len() == 1 && self.ver().tipo == Tipo::Para {
+                        return self.comprension(elementos.remove(0), posicion);
+                    }
                     if self.ver().tipo != Tipo::Coma {
                         break;
                     }
@@ -793,6 +838,44 @@ impl Analizador<'_> {
             Tipo::No if self.ver_siguiente().tipo == Tipo::En => OperadorBinario::NoEn,
             _ => return None,
         })
+    }
+
+    fn comprension(&mut self, elemento: Expresion, posicion: Posicion) -> Result<Expresion, Error> {
+        self.esperar(Tipo::Para, "la palabra para")?;
+        let variables = self.variables_de_para()?;
+        let coleccion = self.o()?;
+        let condicion = if self.ver().tipo == Tipo::Si {
+            self.avanzar();
+            Some(Box::new(self.expresion()?))
+        } else {
+            None
+        };
+        self.esperar(Tipo::CorcheteDer, "']' para cerrar la lista")?;
+        Ok(Expresion::Comprension {
+            elemento: Box::new(elemento),
+            variables,
+            coleccion: Box::new(coleccion),
+            condicion,
+            posicion,
+        })
+    }
+
+    fn diccionario(&mut self) -> Result<Expresion, Error> {
+        let posicion = self.ver().posicion;
+        self.esperar(Tipo::LlaveIzq, "'{'")?;
+        let mut pares = Vec::new();
+        while self.ver().tipo != Tipo::LlaveDer {
+            let clave = self.expresion()?;
+            self.esperar(Tipo::DosPuntos, "':' entre la clave y el valor")?;
+            let valor = self.expresion()?;
+            pares.push((clave, valor));
+            if self.ver().tipo != Tipo::Coma {
+                break;
+            }
+            self.avanzar();
+        }
+        self.esperar(Tipo::LlaveDer, "'}' para cerrar el diccionario")?;
+        Ok(Expresion::Diccionario { pares, posicion })
     }
 
     fn nombre(&mut self, que: &str) -> Result<String, Error> {
@@ -928,6 +1011,7 @@ fn palabra_reservada(tipo: &Tipo) -> bool {
             | Tipo::Coincidir
             | Tipo::Caso
             | Tipo::Nada
+            | Tipo::Usar
             | Tipo::Verdadero
             | Tipo::Falso
             | Tipo::Y
@@ -955,6 +1039,7 @@ fn describir(tipo: &Tipo) -> String {
         Tipo::Coincidir => "la palabra coincidir",
         Tipo::Caso => "la palabra caso",
         Tipo::Nada => "la palabra nada",
+        Tipo::Usar => "la palabra usar",
         Tipo::Verdadero => "la palabra verdadero",
         Tipo::Falso => "la palabra falso",
         Tipo::Y => "la palabra y",
@@ -967,6 +1052,10 @@ fn describir(tipo: &Tipo) -> String {
         Tipo::CorcheteDer => "']'",
         Tipo::Punto => "'.'",
         Tipo::Pregunta => "'?'",
+        Tipo::LlaveIzq => "'{'",
+        Tipo::LlaveDer => "'}'",
+        Tipo::FlechaDoble => "'=>'",
+        Tipo::DobleDosPuntos => "'::'",
         Tipo::DosPuntos => "':'",
         Tipo::Coma => "','",
         Tipo::Flecha => "'->'",
@@ -1203,7 +1292,7 @@ mod pruebas {
         let sentencias = cuerpo(
             "    para i en rango(3):\n        romper\n    mientras verdadero:\n        continuar\n",
         );
-        assert!(matches!(&sentencias[0], Sentencia::Para { variable, .. } if variable == "i"));
+        assert!(matches!(&sentencias[0], Sentencia::Para { variables, .. } if variables == &["i"]));
         assert!(matches!(&sentencias[1], Sentencia::Mientras { .. }));
     }
 

@@ -1,0 +1,4 @@
+función principal():
+    d = {"a": 1}
+    para k en d:
+        d[k + "x"] = 2

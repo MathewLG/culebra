@@ -1,0 +1,2 @@
+función principal():
+    precios = {1.5: "barato"}

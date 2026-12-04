@@ -1,0 +1,21 @@
+{'ana': 32, 'beto': 25, 'carla': 40} 3 25
+verdadero falso verdadero
+nada algo(32) -1
+['ana', 'beto', 'carla'] [32, 25, 40]
+25 {'ana': 32, 'carla': 40}
+{'ana': 32, 'carla': 40, 'beto': 26}
+ana
+carla
+beto
+{'ana': 64, 'carla': 80, 'beto': 52}
+{} verdadero falso
+{3: ['tres', 'III']}
+{'s': ['sol', 'sal'], 'm': ['mar', 'mes'], 'l': ['luz']}
+sí {1: 1.5, 2: 2.0}
+[0, 1, 4, 9, 16, 25] [10, 8, 6, 4, 2]
+['Ñ', 'N', 'D', 'Ú']
+[[1, 2, 3], [2, 4, 6], [3, 6, 9]]
+['ana!', 'carla!'] ['ana', 'carla', 'beto']
+['uva', 'pera', 'kiwi', 'higo', 'manzana']
+['manzana', 'pera', 'kiwi', 'higo', 'uva']
+[3, 2, 1] [3, 2] [3, 2, 1] [3, 2]

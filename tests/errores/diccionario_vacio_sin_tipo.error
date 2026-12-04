@@ -1,0 +1,6 @@
+error: no sé de qué tipo es este diccionario vacío
+ --> tests/errores/diccionario_vacio_sin_tipo.clb:2:15
+  |
+2 |     conteos = {}
+  |               ^
+  = ayuda: créalo con su tipo, por ejemplo: conteos = Diccionario[Texto, Entero]()

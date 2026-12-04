@@ -1,0 +1,6 @@
+error: no existe la variable 'archivo'
+ --> tests/errores/archivo_sin_usar.clb:2:14
+  |
+2 |     imprimir(archivo.leer("datos.txt"))
+  |              ^
+  = ayuda: para leer archivos escribe usar es::archivo al inicio del programa

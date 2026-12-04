@@ -30,7 +30,7 @@ Culebra traduce tu programa a Rust y deja que el compilador de Rust lo convierta
 
 ## Estado
 
-**Fase 2: datos (en curso).** Lo que ya funciona:
+**Fase 2: datos.** Lo que ya funciona:
 
 - **Tipos:** `Entero` (64 bits), `Decimal`, `Texto` y `Booleano` (`verdadero`, `falso`).
 - **Variables:** se crean al asignarlas (`total = 0`) y conservan su tipo. También `+=`, `-=`, `*=`, `/=`, `//=` y `%=`.
@@ -48,13 +48,19 @@ Culebra traduce tu programa a Rust y deja que el compilador de Rust lo convierta
 - **`coincidir`** sobre enumeraciones, `Opción`, `Resultado`, números, textos y Booleanos, con `caso _:` para lo demás.
 - **`Opción[T]`** (`algo(x)` o `nada`) y **`Resultado[T, E]`** (`ok(x)` o `error(e)`), con `?` para regresar el error en cuanto aparece, y los métodos `es_algo`, `es_ok`, `valor` y `valor_o`.
 - **Variables con tipo escrito**, como en Python: `x: Opción[Entero] = nada`.
+- **Diccionarios** que recuerdan el orden de inserción, como en Python: `{"ana": 31}`, `Diccionario[Texto, Entero]()`, `d[clave]`, `clave en d`, `para clave, valor en d:` y los métodos `obtener`, `claves`, `valores`, `quitar`, `limpiar` y `copiar`.
+- **Comprensiones de lista:** `[n * n para n en rango(10) si n % 2 == 0]`.
+- **Ordenar con clave:** `palabras.ordenar(por = p => longitud(p), descendente = verdadero)`, estable como en Python. También `lista.tomar(n)`.
+- **Archivos:** `usar es::archivo` y luego `archivo.líneas(ruta)` o `archivo.leer(ruta)`.
 - **Errores al ejecutar en español:** división entre cero y desbordes de `Entero` detienen el programa con un mensaje claro, en lugar de dar un resultado equivocado.
 
 Las palabras clave aceptan acento o no (`función` o `funcion`). Como `y`, `o` y `no` son palabras clave, no se pueden usar como nombres de variable.
 
 Como en Python, una lista o una estructura se comparte: después de `b = a`, un cambio en `b` también se ve en `a`. `imprimir` las muestra igual que Python: `[1, 2.5, 'hola']`, `Punto(x=1.0, z=2.0)`.
 
-Lo que sigue en la fase 2: diccionarios, comprensiones de lista y funciones anónimas.
+El hito de la fase 2 se cumple: el programa de conteo de palabras del documento de diseño ([`tests/programas/conteo_de_palabras.clb`](tests/programas/conteo_de_palabras.clb)) compila y da el mismo resultado que su versión en Python.
+
+Lo que sigue (fase 3): errores que enseñan y la traducción de Culebra a Python para las pruebas diferenciales.
 
 ## Uso
 
