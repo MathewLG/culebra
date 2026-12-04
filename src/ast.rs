@@ -16,6 +16,30 @@ pub struct Programa {
     pub estructuras: Vec<Estructura>,
     pub enumeraciones: Vec<Enumeracion>,
     pub funciones: Vec<Funcion>,
+    /// `LIMITE = 100` en el nivel superior: un valor fijo que se puede usar en todo el
+    /// programa.
+    pub constantes: Vec<Constante>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Constante {
+    pub nombre: String,
+    pub valor: Expresion,
+    pub posicion: Posicion,
+}
+
+/// Los métodos de una estructura son funciones con este nombre: `Punto·distancia`. El
+/// punto medio no se puede escribir en Culebra, así que no choca con ninguna función, y es
+/// válido en los nombres de Rust y de Python.
+pub const SEPARADOR_DE_METODO: char = '·';
+
+pub fn nombre_de_metodo(estructura: &str, metodo: &str) -> String {
+    format!("{estructura}{SEPARADOR_DE_METODO}{metodo}")
+}
+
+/// Cómo se muestra el nombre de una función en un mensaje: `Punto.distancia` para un método.
+pub fn nombre_visible(funcion: &str) -> String {
+    funcion.replace(SEPARADOR_DE_METODO, ".")
 }
 
 /// `usar es::archivo` trae un módulo de la biblioteca estándar. `usar rust::strsim "0.11"`

@@ -1,0 +1,6 @@
+error: el valor de la constante 'NOMBRES' tiene que poder calcularse sin correr el programa
+ --> tests/errores/constante_lista.clb:1:11
+  |
+1 | NOMBRES = ["a", "b"]
+  |           ^
+  = ayuda: una lista o un diccionario se pueden cambiar, así que no son constantes; créalo dentro de una función

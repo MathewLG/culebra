@@ -8,6 +8,8 @@ Todos los cambios que se notan al usar Culebra. El formato sigue [Keep a Changel
 
 - Programas de varios archivos: `importar geometria` trae `geometria.clb`; sus nombres se usan con o sin el del módulo, y lo que empieza con `_` es privado. Los errores, al compilar y al ejecutar, dicen en qué archivo pasaron.
 - `culebra nuevo` crea un proyecto con `culebra.toml`; dentro de él, las órdenes no necesitan archivo. `[crates]` fija las versiones de los crates y `culebra.lock` guarda las exactas.
+- Métodos en estructuras: `función depositar(yo, monto: Entero):` dentro de la estructura, y `cuenta.depositar(5)`.
+- Constantes en el nivel superior: `LIMITE = 100`.
 - `culebra lsp`: servidor del protocolo de lenguaje. Marca los errores mientras escribes (también los de un módulo importado, en su archivo), formatea, salta a la definición, muestra firmas y completa nombres.
 - Extensión de Visual Studio Code en `editores/vscode`, con gramática de colores.
 - `culebra probar` corre las funciones `prueba_*`, y `afirmar(condición, mensaje)` detiene una prueba que falla.

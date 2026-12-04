@@ -1,0 +1,4 @@
+NOMBRES = ["a", "b"]
+
+función principal():
+    imprimir(NOMBRES)

@@ -1,0 +1,8 @@
+estructura Punto:
+    x: Entero
+
+    función mover(p, dx: Entero):
+        p.x += dx
+
+función principal():
+    imprimir(Punto(1).x)

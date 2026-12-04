@@ -187,9 +187,25 @@ fn revisar_con(programa: &ast::Programa, exige_principal: bool) -> Result<ir::Pr
             retorno,
             posicion: funcion.posicion,
         };
-        if let Some(anterior) = firmas.insert(funcion.nombre.clone(), firma) {
+        if let Some((estructura, metodo)) = funcion.nombre.split_once(ast::SEPARADOR_DE_METODO)
+            && definiciones.estructuras[estructura]
+                .iter()
+                .any(|(campo, _)| campo == metodo)
+        {
             return Err(Error::nuevo(
-                format!("la función '{}' ya existe", funcion.nombre),
+                format!("'{estructura}' ya tiene un campo llamado '{metodo}'"),
+                funcion.posicion,
+            )
+            .con_ayuda("un método no puede llamarse igual que un campo"));
+        }
+        if let Some(anterior) = firmas.insert(funcion.nombre.clone(), firma) {
+            let que = if funcion.nombre.contains(ast::SEPARADOR_DE_METODO) {
+                "el método"
+            } else {
+                "la función"
+            };
+            return Err(Error::nuevo(
+                format!("{que} '{}' ya existe", ast::nombre_visible(&funcion.nombre)),
                 funcion.posicion,
             )
             .con_ayuda(format!(
@@ -222,6 +238,80 @@ fn revisar_con(programa: &ast::Programa, exige_principal: bool) -> Result<ir::Pr
     }
 
     let modulos_importados: HashMap<String, usize> = programa.modulos.iter().cloned().collect();
+    let mut constantes: HashMap<String, (ir::Expresion, Posicion)> = HashMap::new();
+    for constante in &programa.constantes {
+        let nombre = &constante.nombre;
+        let en_mayusculas =
+            nombre.chars().any(char::is_alphabetic) && nombre.chars().all(|c| !c.is_lowercase());
+        if !en_mayusculas {
+            return Err(Error::nuevo(
+                format!("'{nombre}' está fuera de una función"),
+                constante.posicion,
+            )
+            .con_ayuda(format!(
+                "fuera de las funciones solo hay constantes, y se escriben en mayúsculas: {} = ...; si es una variable, muévela dentro de una función",
+                nombre.to_uppercase()
+            )));
+        }
+        if let Some((_, anterior)) = constantes.get(nombre) {
+            return Err(Error::nuevo(
+                format!("la constante '{nombre}' ya existe"),
+                constante.posicion,
+            )
+            .con_ayuda(format!(
+                "la primera definición está en {}",
+                en_linea(*anterior, &programa.archivos)
+            )));
+        }
+        if firmas.contains_key(nombre) || definiciones.existe(nombre) {
+            return Err(Error::nuevo(
+                format!("ya existe una función o un tipo llamado '{nombre}'"),
+                constante.posicion,
+            ));
+        }
+        if let Some(posicion) = no_constante(&constante.valor, &constantes) {
+            let ayuda = if matches!(
+                constante.valor,
+                ast::Expresion::Lista { .. } | ast::Expresion::Diccionario { .. }
+            ) {
+                "una lista o un diccionario se pueden cambiar, así que no son constantes; créalo dentro de una función"
+            } else {
+                "usa números, textos, verdadero o falso, operaciones entre ellos y constantes definidas arriba"
+            };
+            return Err(Error::nuevo(
+                format!("el valor de la constante '{nombre}' tiene que poder calcularse sin correr el programa"),
+                posicion,
+            )
+            .con_ayuda(ayuda));
+        }
+        let mut revisor = Revisor {
+            firmas: &firmas,
+            definiciones: &definiciones,
+            modulos: &modulos,
+            externos: &externos,
+            constantes: &constantes,
+            modulos_importados: &modulos_importados,
+            retorno: Tipo::Nada,
+            ambitos: vec![HashMap::new()],
+            cerradas: HashMap::new(),
+            ciclos: 0,
+            usa_probar: false,
+        };
+        let valor = revisor.valor(&constante.valor)?;
+        if !matches!(
+            valor.tipo,
+            Tipo::Entero | Tipo::Decimal | Tipo::Texto | Tipo::Booleano
+        ) {
+            return Err(Error::nuevo(
+                format!(
+                    "una constante es un Entero, Decimal, Texto o Booleano, y '{nombre}' es {}",
+                    valor.tipo.nombre()
+                ),
+                constante.posicion,
+            ));
+        }
+        constantes.insert(nombre.clone(), (valor, constante.posicion));
+    }
     let mut funciones = Vec::new();
     for funcion in &programa.funciones {
         let firma = &firmas[&funcion.nombre];
@@ -230,6 +320,7 @@ fn revisar_con(programa: &ast::Programa, exige_principal: bool) -> Result<ir::Pr
             definiciones: &definiciones,
             modulos: &modulos,
             externos: &externos,
+            constantes: &constantes,
             modulos_importados: &modulos_importados,
             retorno: firma.retorno.clone(),
             ambitos: vec![firma.parametros.iter().cloned().collect()],
@@ -237,12 +328,19 @@ fn revisar_con(programa: &ast::Programa, exige_principal: bool) -> Result<ir::Pr
             ciclos: 0,
             usa_probar: false,
         };
+        if let Some(parametro) = funcion
+            .parametros
+            .iter()
+            .find(|p| constantes.contains_key(&p.nombre))
+        {
+            return Err(constante_ocupada(&parametro.nombre, parametro.posicion));
+        }
         let cuerpo = revisor.bloque_sin_ambito(&funcion.cuerpo)?;
         if firma.retorno != Tipo::Nada && !siempre_regresa(&cuerpo) {
             return Err(Error::nuevo(
                 format!(
                     "la función '{}' no regresa un {} en todos los caminos",
-                    funcion.nombre,
+                    ast::nombre_visible(&funcion.nombre),
                     firma.retorno.nombre()
                 ),
                 funcion.posicion,
@@ -394,6 +492,8 @@ struct Revisor<'a> {
     modulos: &'a HashSet<String>,
     /// Los crates de Rust, con las firmas de sus funciones.
     externos: &'a HashMap<String, HashMap<String, Firma>>,
+    /// Las constantes del nivel superior, ya revisadas: cada uso se reemplaza por su valor.
+    constantes: &'a HashMap<String, (ir::Expresion, Posicion)>,
     retorno: Tipo,
     /// Variables visibles, del ámbito más externo (los parámetros) al más interno.
     ambitos: Vec<HashMap<String, Tipo>>,
@@ -772,6 +872,9 @@ impl Revisor<'_> {
         valor: &ast::Expresion,
         posicion: Posicion,
     ) -> Result<FormaSentencia, Error> {
+        if self.constantes.contains_key(nombre) {
+            return Err(constante_ocupada(nombre, posicion));
+        }
         let mut actual = self.buscar(nombre);
         if let Some(escrito) = escrito {
             let tipo = tipo_escrito(escrito, self.definiciones)?;
@@ -1333,7 +1436,10 @@ impl Revisor<'_> {
             }
             ast::Expresion::Variable { nombre, posicion } => match self.buscar(nombre) {
                 Some(tipo) => (tipo, FormaExpresion::Variable(nombre.clone())),
-                None => return Err(self.variable_desconocida(nombre, *posicion)),
+                None => match self.constantes.get(nombre) {
+                    Some((valor, _)) => return Ok(valor.clone()),
+                    None => return Err(self.variable_desconocida(nombre, *posicion)),
+                },
             },
             ast::Expresion::Llamada {
                 nombre,
@@ -1357,6 +1463,19 @@ impl Revisor<'_> {
             } => {
                 if let Some(enumeracion) = self.enumeracion_nombrada(objeto) {
                     return self.variante(&enumeracion, nombre, None, *posicion);
+                }
+                if let ast::Expresion::Variable { nombre: modulo, .. } = &**objeto
+                    && let Some(indice) = self.modulos_importados.get(modulo)
+                    && self.buscar(modulo).is_none()
+                    && let Some((valor, definida)) = self.constantes.get(nombre)
+                {
+                    if definida.linea / LINEAS_POR_ARCHIVO != *indice {
+                        return Err(Error::nuevo(
+                            format!("el módulo {modulo} no tiene '{nombre}'"),
+                            *posicion,
+                        ));
+                    }
+                    return Ok(valor.clone());
                 }
                 if let ast::Expresion::Variable { nombre: modulo, .. } = &**objeto
                     && modulo == "mate"
@@ -1628,6 +1747,47 @@ impl Revisor<'_> {
                 )
             }
         }
+    }
+
+    /// `p.distancia(q)` llama a `Punto·distancia(p, q)`. El objeto se evalúa primero, como
+    /// en Python.
+    fn llamar_metodo(
+        &mut self,
+        funcion: &str,
+        objeto: ir::Expresion,
+        argumentos: &[ast::Argumento],
+        posicion: Posicion,
+    ) -> Result<ir::Expresion, Error> {
+        let firma = &self.firmas[funcion];
+        let retorno = firma.retorno.clone();
+        let parametros = firma.parametros[1..].to_vec();
+        let valores = self.ordenar_argumentos(
+            &format!("'{}'", ast::nombre_visible(funcion)),
+            "parámetro",
+            argumentos,
+            &parametros,
+            posicion,
+        )?;
+        let orden: Vec<usize> = std::iter::once(0)
+            .chain(valores.iter().map(|(orden, _)| orden + 1))
+            .collect();
+        let en_orden = orden.windows(2).all(|par| par[0] < par[1]);
+        let mut escritos_en = vec![0; orden.len()];
+        for (parametro, escrito) in orden.iter().enumerate() {
+            escritos_en[*escrito] = parametro;
+        }
+        let argumentos: Vec<ir::Expresion> = std::iter::once(objeto)
+            .chain(valores.into_iter().map(|(_, valor)| valor))
+            .collect();
+        Ok(ir::Expresion {
+            tipo: retorno,
+            forma: FormaExpresion::Llamada {
+                nombre: funcion.to_string(),
+                referencias: vec![false; argumentos.len()],
+                argumentos,
+                orden: (!en_orden).then_some(escritos_en),
+            },
+        })
     }
 
     fn llamada(
@@ -2185,6 +2345,30 @@ impl Revisor<'_> {
             return self.funcion_de_archivo(nombre, argumentos, posicion);
         }
         let objeto = self.valor(objeto)?;
+        if let Tipo::Estructura(estructura) = &objeto.tipo {
+            let funcion = ast::nombre_de_metodo(estructura, nombre);
+            if self.firmas.contains_key(&funcion) {
+                return self.llamar_metodo(&funcion, objeto, argumentos, posicion);
+            }
+            let prefijo = ast::nombre_de_metodo(estructura, "");
+            let mut metodos: Vec<&str> = self
+                .firmas
+                .keys()
+                .filter_map(|f| f.strip_prefix(prefijo.as_str()))
+                .collect();
+            metodos.sort();
+            let error = Error::nuevo(
+                format!("un {estructura} no tiene el método '{nombre}'"),
+                posicion,
+            );
+            return Err(if metodos.is_empty() {
+                error.con_ayuda(format!(
+                    "{estructura} no tiene métodos; se escriben dentro de la estructura: función {nombre}(yo):"
+                ))
+            } else {
+                error.con_ayuda(format!("sus métodos son: {}", metodos.join(", ")))
+            });
+        }
         let canonico = sin_acentos(nombre);
         if canonico == "ordenar"
             && matches!(objeto.tipo, Tipo::Lista(_))
@@ -2943,6 +3127,38 @@ fn sin_nombres<'a>(
 }
 
 /// Los métodos integrados aceptan su nombre con o sin acentos: `minúsculas` o `minusculas`.
+fn constante_ocupada(nombre: &str, posicion: Posicion) -> Error {
+    Error::nuevo(format!("'{nombre}' es una constante"), posicion)
+        .con_ayuda("una constante no cambia; usa otro nombre para la variable")
+}
+
+/// Dónde deja de ser constante una expresión: una llamada, una variable que no es una
+/// constante de arriba, una lista. `None` si se puede calcular sin correr el programa.
+fn no_constante(
+    expresion: &ast::Expresion,
+    constantes: &HashMap<String, (ir::Expresion, Posicion)>,
+) -> Option<Posicion> {
+    match expresion {
+        ast::Expresion::Entero { .. }
+        | ast::Expresion::Decimal { .. }
+        | ast::Expresion::Booleano { .. } => None,
+        ast::Expresion::Texto { partes, .. } => partes.iter().find_map(|parte| match parte {
+            ast::ParteTexto::Literal(_) => None,
+            ast::ParteTexto::Expresion(expresion) | ast::ParteTexto::Formateada(expresion, ..) => {
+                no_constante(expresion, constantes)
+            }
+        }),
+        ast::Expresion::Variable { nombre, posicion } => {
+            (!constantes.contains_key(nombre)).then_some(*posicion)
+        }
+        ast::Expresion::Binaria {
+            izquierda, derecha, ..
+        } => no_constante(izquierda, constantes).or_else(|| no_constante(derecha, constantes)),
+        ast::Expresion::Unaria { operando, .. } => no_constante(operando, constantes),
+        otra => Some(otra.posicion()),
+    }
+}
+
 fn sin_acentos(nombre: &str) -> String {
     nombre
         .chars()

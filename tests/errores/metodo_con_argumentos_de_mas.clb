@@ -1,0 +1,9 @@
+estructura Punto:
+    x: Entero
+
+    función mover(yo, dx: Entero):
+        yo.x += dx
+
+función principal():
+    p = Punto(1)
+    p.mover(1, 2)

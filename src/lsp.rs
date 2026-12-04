@@ -758,6 +758,21 @@ impl Servidor {
                 }
             }
             Some(modulo) => {
+                // Sin saber el tipo de la variable, se ofrecen los métodos de todas las
+                // estructuras.
+                if !programa.modulos.iter().any(|(m, _)| m == modulo) {
+                    for funcion in &programa.funciones {
+                        if let Some((_, metodo)) =
+                            funcion.nombre.split_once(ast::SEPARADOR_DE_METODO)
+                        {
+                            opciones.push((
+                                metodo.to_string(),
+                                FUNCION,
+                                Definicion::Funcion(funcion).firma(),
+                            ));
+                        }
+                    }
+                }
                 if let Some((_, indice)) = programa.modulos.iter().find(|(m, _)| m == modulo) {
                     for definicion in definiciones(programa) {
                         let nombre = definicion.nombre();
@@ -794,7 +809,9 @@ impl Servidor {
                         opciones.push((modulo.clone(), MODULO, format!("usar es::{modulo}")));
                     }
                 }
-                for definicion in definiciones(programa) {
+                for definicion in definiciones(programa)
+                    .filter(|d| !d.nombre().contains(ast::SEPARADOR_DE_METODO))
+                {
                     opciones.push((
                         definicion.nombre().to_string(),
                         definicion.tipo(),
@@ -882,7 +899,11 @@ impl Definicion<'_> {
     fn firma(&self) -> String {
         match self {
             Definicion::Funcion(f) => {
-                let mut firma = format!("función {}({})", f.nombre, parametros(&f.parametros));
+                let mut firma = format!(
+                    "función {}({})",
+                    ast::nombre_visible(&f.nombre),
+                    parametros(&f.parametros)
+                );
                 if let Some(retorno) = &f.retorno {
                     firma.push_str(" -> ");
                     firma.push_str(&tipo_escrito(retorno));
@@ -927,7 +948,14 @@ fn buscar_definicion<'a>(programa: &'a ast::Programa, nombre: &str) -> Option<De
     if nombre.is_empty() {
         return None;
     }
-    definiciones(programa).find(|d| iguales(d.nombre(), nombre))
+    // Un método se encuentra por su nombre corto: `distancia` en `p.distancia()`.
+    definiciones(programa).find(|d| {
+        let completo = d.nombre();
+        let corto = completo
+            .rsplit_once(ast::SEPARADOR_DE_METODO)
+            .map_or(completo, |(_, metodo)| metodo);
+        iguales(corto, nombre)
+    })
 }
 
 fn usa_modulo(programa: &ast::Programa, modulo: &str) -> bool {

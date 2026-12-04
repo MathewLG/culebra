@@ -1,0 +1,7 @@
+función doble(x: Entero) -> Entero:
+    regresa x * 2
+
+LIMITE = doble(4)
+
+función principal():
+    imprimir(LIMITE)

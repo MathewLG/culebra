@@ -1785,7 +1785,9 @@ pub fn generar_modulo(programa: &Programa, archivo: &str, modulo: &str) -> (Stri
     let mut avisos = Vec::new();
     let mut exportadas = Vec::new();
     for funcion in &programa.funciones {
-        if funcion.nombre == "principal" {
+        // Los métodos reciben su estructura, que no cruza la frontera.
+        if funcion.nombre == "principal" || funcion.nombre.contains(crate::ast::SEPARADOR_DE_METODO)
+        {
             continue;
         }
         let fuera = funcion

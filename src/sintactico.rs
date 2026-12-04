@@ -31,7 +31,7 @@
 //! sus sufijos: llamadas, `.campo`, `.método(...)`, índices `[i]` y `?`.
 
 use crate::ast::{
-    Argumento, Caso, Destino, Enumeracion, Estructura, Expresion, FirmaExterna, Funcion,
+    Argumento, Caso, Constante, Destino, Enumeracion, Estructura, Expresion, FirmaExterna, Funcion,
     OperadorBinario, OperadorUnario, Parametro, ParteTexto, Patron, Programa, Sentencia,
     TipoEscrito, Uso, Variante,
 };
@@ -56,6 +56,7 @@ impl Analizador<'_> {
         let mut enumeraciones = Vec::new();
         let mut usos = Vec::new();
         let mut importaciones = Vec::new();
+        let mut constantes = Vec::new();
         loop {
             match self.ver().tipo {
                 Tipo::Fin => break,
@@ -73,7 +74,23 @@ impl Analizador<'_> {
                     importaciones.push((modulo, posicion));
                 }
                 Tipo::Funcion => funciones.push(self.funcion()?),
-                Tipo::Estructura => estructuras.push(self.estructura()?),
+                Tipo::Estructura => {
+                    let (estructura, metodos) = self.estructura()?;
+                    estructuras.push(estructura);
+                    funciones.extend(metodos);
+                }
+                Tipo::Identificador(_) if self.ver_siguiente().tipo == Tipo::Asignar => {
+                    let posicion = self.ver().posicion;
+                    let nombre = self.nombre("el nombre de la constante")?;
+                    self.avanzar();
+                    let valor = self.expresion()?;
+                    self.esperar(Tipo::NuevaLinea, "el fin de la línea de la constante")?;
+                    constantes.push(Constante {
+                        nombre,
+                        valor,
+                        posicion,
+                    });
+                }
                 Tipo::Identificador(ref nombre)
                     if palabra_de_python(nombre).is_some()
                         && matches!(self.ver_siguiente().tipo, Tipo::Identificador(_)) =>
@@ -156,6 +173,7 @@ impl Analizador<'_> {
             estructuras,
             enumeraciones,
             funciones,
+            constantes,
         })
     }
 
@@ -206,7 +224,9 @@ impl Analizador<'_> {
         })
     }
 
-    fn estructura(&mut self) -> Result<Estructura, Error> {
+    /// Una estructura y sus métodos, que salen como funciones con el nombre de la
+    /// estructura (ver `ast::nombre_de_metodo`) y `yo` como primer parámetro.
+    fn estructura(&mut self) -> Result<(Estructura, Vec<Funcion>), Error> {
         let posicion = self.ver().posicion;
         self.esperar(Tipo::Estructura, "la palabra estructura")?;
         let nombre = self.nombre("el nombre de la estructura")?;
@@ -221,14 +241,83 @@ impl Analizador<'_> {
         }
         self.avanzar();
         let mut campos = Vec::new();
+        let mut metodos = Vec::new();
         while !matches!(self.ver().tipo, Tipo::Desindentar | Tipo::Fin) {
-            campos.push(self.parametro("campo")?);
-            self.esperar(Tipo::NuevaLinea, "el fin de la línea del campo")?;
+            match self.ver().tipo {
+                Tipo::NuevaLinea => self.avanzar(),
+                Tipo::Funcion => metodos.push(self.metodo(&nombre)?),
+                _ => {
+                    campos.push(self.parametro("campo")?);
+                    self.esperar(Tipo::NuevaLinea, "el fin de la línea del campo")?;
+                }
+            }
         }
         self.esperar(Tipo::Desindentar, "el fin de la estructura")?;
-        Ok(Estructura {
-            nombre,
-            campos,
+        if campos.is_empty() {
+            return Err(Error::nuevo(
+                format!("la estructura '{nombre}' no tiene campos"),
+                posicion,
+            )
+            .con_ayuda("escribe cada campo en su propia línea, con sangría: nombre: Texto"));
+        }
+        Ok((
+            Estructura {
+                nombre,
+                campos,
+                posicion,
+            },
+            metodos,
+        ))
+    }
+
+    /// `función distancia(yo, otro: Punto) -> Decimal:` dentro de una estructura.
+    fn metodo(&mut self, estructura: &str) -> Result<Funcion, Error> {
+        let posicion = self.ver().posicion;
+        self.esperar(Tipo::Funcion, "la palabra función")?;
+        let nombre = self.nombre("el nombre del método")?;
+        self.esperar(Tipo::ParenIzq, "'(' después del nombre del método")?;
+        let posicion_yo = self.ver().posicion;
+        if !matches!(&self.ver().tipo, Tipo::Identificador(yo) if yo == "yo") {
+            return Err(Error::nuevo(
+                format!("el primer parámetro del método '{nombre}' debe ser yo"),
+                posicion_yo,
+            )
+            .con_ayuda(format!(
+                "escribe función {nombre}(yo, ...): yo es el {estructura} con el que se llama el método"
+            )));
+        }
+        self.avanzar();
+        if self.ver().tipo == Tipo::DosPuntos {
+            return Err(Error::nuevo("yo no lleva tipo", self.ver().posicion)
+                .con_ayuda(format!("yo siempre es un {estructura}; quita el tipo")));
+        }
+        let mut parametros = vec![Parametro {
+            nombre: "yo".to_string(),
+            tipo: TipoEscrito {
+                nombre: estructura.to_string(),
+                argumentos: Vec::new(),
+                posicion: posicion_yo,
+            },
+            posicion: posicion_yo,
+        }];
+        while self.ver().tipo == Tipo::Coma {
+            self.avanzar();
+            parametros.push(self.parametro("parámetro")?);
+        }
+        self.esperar(Tipo::ParenDer, "')' para cerrar los parámetros")?;
+        let retorno = if self.ver().tipo == Tipo::Flecha {
+            self.avanzar();
+            Some(self.tipo_escrito()?)
+        } else {
+            None
+        };
+        self.esperar(Tipo::DosPuntos, "':' al final de la línea del método")?;
+        let cuerpo = self.bloque("el método")?;
+        Ok(Funcion {
+            nombre: crate::ast::nombre_de_metodo(estructura, &nombre),
+            parametros,
+            retorno,
+            cuerpo,
             posicion,
         })
     }
