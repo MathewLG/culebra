@@ -11,12 +11,13 @@ pub mod ir;
 pub mod lexico;
 pub mod paralelo;
 pub mod propiedad;
+pub mod proyecto;
 pub mod python;
 pub mod semantico;
 pub mod sintactico;
 pub mod sugerencias;
 
-use error::Error;
+use error::{Error, LINEAS_POR_ARCHIVO, Posicion};
 
 /// Traduce el código de un archivo `.clb` a código Rust. `archivo` solo se usa para los
 /// comentarios del código generado.
@@ -31,6 +32,189 @@ pub struct Compilado {
     pub crates: Vec<ir::Crate>,
 }
 
+/// Un programa de un solo archivo, ya en el árbol sintáctico.
+pub fn analizar(fuente: &str) -> Result<ast::Programa, Error> {
+    let fuente = normalizar(fuente);
+    let tokens = lexico::analizar(&fuente)?;
+    sintactico::analizar(&tokens)
+}
+
+/// Los textos de los archivos de un programa, para mostrar sus errores. El archivo `n`
+/// corresponde a las líneas desde `n * LINEAS_POR_ARCHIVO`.
+#[derive(Debug, Default, Clone)]
+pub struct Fuentes {
+    /// El nombre con que se muestra cada archivo y su texto ya normalizado.
+    pub archivos: Vec<(String, String)>,
+}
+
+impl Fuentes {
+    /// Un error con la línea marcada en el archivo donde ocurrió.
+    pub fn mostrar(&self, error: &Error) -> String {
+        let indice = error.posicion.linea / LINEAS_POR_ARCHIVO;
+        let Some((archivo, fuente)) = self.archivos.get(indice) else {
+            return format!("error: {}\n", error.mensaje);
+        };
+        let mut local = error.clone();
+        local.posicion.linea -= indice * LINEAS_POR_ARCHIVO;
+        local.mostrar(fuente, archivo)
+    }
+}
+
+/// Carga un programa desde su archivo principal, con los archivos que importa (`importar
+/// nombre` busca `nombre.clb` en la misma carpeta). Todos se juntan en un solo programa; las
+/// líneas de cada archivo llevan su número (ver `LINEAS_POR_ARCHIVO`).
+pub fn cargar(ruta: &std::path::Path) -> (Fuentes, Result<ast::Programa, Error>) {
+    let mut fuentes = Fuentes::default();
+    let mut programa = ast::Programa {
+        importaciones: Vec::new(),
+        modulos: Vec::new(),
+        archivos: Vec::new(),
+        usos: Vec::new(),
+        estructuras: Vec::new(),
+        enumeraciones: Vec::new(),
+        funciones: Vec::new(),
+    };
+    let mut en_curso = Vec::new();
+    let resultado = cargar_archivo(ruta, None, &mut fuentes, &mut programa, &mut en_curso);
+    (fuentes, resultado.map(|_| programa))
+}
+
+fn cargar_archivo(
+    ruta: &std::path::Path,
+    importado_en: Option<(String, Posicion)>,
+    fuentes: &mut Fuentes,
+    programa: &mut ast::Programa,
+    en_curso: &mut Vec<std::path::PathBuf>,
+) -> Result<(), Error> {
+    let lugar = importado_en
+        .as_ref()
+        .map(|(_, posicion)| *posicion)
+        .unwrap_or(Posicion {
+            linea: 1,
+            columna: 1,
+        });
+    let canonica = ruta.canonicalize().unwrap_or_else(|_| ruta.to_path_buf());
+    if let Some(inicio) = en_curso.iter().position(|r| *r == canonica) {
+        let ciclo: Vec<String> = en_curso[inicio..]
+            .iter()
+            .chain(std::iter::once(&canonica))
+            .map(|r| {
+                r.file_stem()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            })
+            .collect();
+        return Err(Error::nuevo(
+            format!("importación circular: {}", ciclo.join(" → ")),
+            lugar,
+        )
+        .con_ayuda(
+            "dos módulos no pueden importarse entre sí; mueve lo que comparten a un tercero",
+        ));
+    }
+    let texto = std::fs::read_to_string(ruta).map_err(|e| {
+        let motivo = match e.kind() {
+            std::io::ErrorKind::NotFound => "no existe".to_string(),
+            _ => e.to_string(),
+        };
+        let mensaje = match &importado_en {
+            Some((modulo, _)) => format!(
+                "no pude leer el módulo {modulo} ({}): {motivo}",
+                ruta.display().to_string().replace('\\', "/")
+            ),
+            None => format!("no pude leer {}: {motivo}", ruta.display()),
+        };
+        Error::nuevo(mensaje, lugar)
+    })?;
+    let indice = fuentes.archivos.len();
+    // Con `/` también en Windows, para que el mensaje sea el mismo en todos los sistemas.
+    let nombre_visible = ruta.display().to_string().replace('\\', "/");
+    let texto = normalizar(&texto);
+    fuentes.archivos.push((nombre_visible, texto.clone()));
+    programa.archivos.push(
+        ruta.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    );
+    if let Some((modulo, _)) = &importado_en {
+        programa.modulos.push((modulo.clone(), indice));
+    }
+
+    let mut tokens = lexico::analizar(&texto).map_err(|e| desplazar_error(e, indice))?;
+    for token in &mut tokens {
+        desplazar_token(token, indice);
+    }
+    let archivo = sintactico::analizar(&tokens)?;
+    if indice > 0
+        && let Some(principal) = archivo.funciones.iter().find(|f| f.nombre == "principal")
+    {
+        return Err(Error::nuevo(
+            "un módulo importado no puede tener función principal",
+            principal.posicion,
+        )
+        .con_ayuda("el programa empieza en la principal del archivo que corres"));
+    }
+
+    en_curso.push(canonica);
+    let carpeta = ruta
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_default();
+    for (modulo, posicion) in &archivo.importaciones {
+        if programa.modulos.iter().any(|(m, _)| m == modulo) {
+            continue;
+        }
+        let ruta_modulo = carpeta.join(format!("{modulo}.clb"));
+        cargar_archivo(
+            &ruta_modulo,
+            Some((modulo.clone(), *posicion)),
+            fuentes,
+            programa,
+            en_curso,
+        )?;
+    }
+    en_curso.pop();
+
+    for uso in archivo.usos {
+        if !programa.usos.iter().any(|u| u.ruta == uso.ruta) {
+            programa.usos.push(uso);
+        }
+    }
+    programa.importaciones.extend(archivo.importaciones);
+    programa.estructuras.extend(archivo.estructuras);
+    programa.enumeraciones.extend(archivo.enumeraciones);
+    programa.funciones.extend(archivo.funciones);
+    Ok(())
+}
+
+fn desplazar_error(mut error: Error, indice: usize) -> Error {
+    error.posicion.linea += indice * LINEAS_POR_ARCHIVO;
+    error
+}
+
+fn desplazar_token(token: &mut lexico::Token, indice: usize) {
+    let desplazamiento = indice * LINEAS_POR_ARCHIVO;
+    token.posicion.linea += desplazamiento;
+    if let lexico::Tipo::Texto(partes) = &mut token.tipo {
+        for parte in partes {
+            if let lexico::ParteTexto::Expresion { posicion, .. } = parte {
+                posicion.linea += desplazamiento;
+            }
+        }
+    }
+}
+
+fn revisado(programa: &ast::Programa, exige_principal: bool) -> Result<ir::Programa, Error> {
+    let mut revisado = if exige_principal {
+        semantico::revisar(programa)?
+    } else {
+        semantico::revisar_modulo(programa)?
+    };
+    propiedad::prestar_parametros(&mut revisado);
+    propiedad::mover_ultimos_usos(&mut revisado);
+    Ok(revisado)
+}
+
 /// Compila un archivo como extensión de Python: el Rust usa PyO3, y los avisos dicen qué
 /// funciones no se exportan porque sus tipos no cruzan la frontera.
 pub fn compilar_para_python(
@@ -38,12 +222,15 @@ pub fn compilar_para_python(
     archivo: &str,
     modulo: &str,
 ) -> Result<(Compilado, Vec<String>), Error> {
-    let fuente = normalizar(fuente);
-    let tokens = lexico::analizar(&fuente)?;
-    let programa = sintactico::analizar(&tokens)?;
-    let mut revisado = semantico::revisar_modulo(&programa)?;
-    propiedad::prestar_parametros(&mut revisado);
-    propiedad::mover_ultimos_usos(&mut revisado);
+    compilar_programa_para_python(&analizar(fuente)?, archivo, modulo)
+}
+
+pub fn compilar_programa_para_python(
+    programa: &ast::Programa,
+    archivo: &str,
+    modulo: &str,
+) -> Result<(Compilado, Vec<String>), Error> {
+    let revisado = revisado(programa, false)?;
     let (rust, avisos) = generador::generar_modulo(&revisado, archivo, modulo);
     Ok((
         Compilado {
@@ -54,13 +241,49 @@ pub fn compilar_para_python(
     ))
 }
 
+/// Compila las pruebas de un archivo: las funciones `prueba_*` sin parámetros ni valor de
+/// regreso. Devuelve también sus nombres, en el orden del archivo.
+pub fn compilar_pruebas(fuente: &str, archivo: &str) -> Result<(Compilado, Vec<String>), Error> {
+    compilar_programa_pruebas(&analizar(fuente)?, archivo)
+}
+
+pub fn compilar_programa_pruebas(
+    programa: &ast::Programa,
+    archivo: &str,
+) -> Result<(Compilado, Vec<String>), Error> {
+    let revisado = revisado(programa, false)?;
+    let mut pruebas = Vec::new();
+    for (funcion, escrita) in revisado.funciones.iter().zip(&programa.funciones) {
+        if !funcion.nombre.starts_with("prueba_") {
+            continue;
+        }
+        if !funcion.parametros.is_empty() || funcion.retorno != ir::Tipo::Nada {
+            return Err(Error::nuevo(
+                format!(
+                    "la prueba '{}' no puede recibir parámetros ni regresar un valor",
+                    funcion.nombre
+                ),
+                escrita.posicion,
+            )
+            .con_ayuda("una prueba se escribe así: función prueba_algo():"));
+        }
+        pruebas.push(funcion.nombre.clone());
+    }
+    Ok((
+        Compilado {
+            rust: generador::generar_pruebas(&revisado, archivo, &pruebas),
+            crates: revisado.crates.clone(),
+        },
+        pruebas,
+    ))
+}
+
 pub fn compilar(fuente: &str, archivo: &str) -> Result<Compilado, Error> {
-    let fuente = normalizar(fuente);
-    let tokens = lexico::analizar(&fuente)?;
-    let programa = sintactico::analizar(&tokens)?;
-    let mut revisado = semantico::revisar(&programa)?;
-    propiedad::prestar_parametros(&mut revisado);
-    propiedad::mover_ultimos_usos(&mut revisado);
+    compilar_programa(&analizar(fuente)?, archivo)
+}
+
+pub fn compilar_programa(programa: &ast::Programa, archivo: &str) -> Result<Compilado, Error> {
+    let revisado = revisado(programa, true)?;
     Ok(Compilado {
         rust: generador::generar(&revisado, archivo),
         crates: revisado.crates.clone(),
@@ -70,34 +293,36 @@ pub fn compilar(fuente: &str, archivo: &str) -> Result<Compilado, Error> {
 /// Cuántas lecturas de valores compartidos tiene el programa y cuántas se mueven en lugar
 /// de contarse.
 pub fn estadisticas(fuente: &str) -> Result<propiedad::Estadisticas, Error> {
-    let fuente = normalizar(fuente);
-    let tokens = lexico::analizar(&fuente)?;
-    let programa = sintactico::analizar(&tokens)?;
-    let mut revisado = semantico::revisar(&programa)?;
-    propiedad::prestar_parametros(&mut revisado);
-    propiedad::mover_ultimos_usos(&mut revisado);
-    Ok(propiedad::estadisticas(&revisado))
+    estadisticas_programa(&analizar(fuente)?)
+}
+
+pub fn estadisticas_programa(programa: &ast::Programa) -> Result<propiedad::Estadisticas, Error> {
+    Ok(propiedad::estadisticas(&revisado(programa, true)?))
 }
 
 /// Cada ciclo del programa, con su función, su línea y si se reparte entre núcleos o por qué
 /// no. Es lo que muestra `culebra explicar`.
 pub fn explicar_paralelismo(fuente: &str) -> Result<Vec<paralelo::Explicacion>, Error> {
-    let fuente = normalizar(fuente);
-    let tokens = lexico::analizar(&fuente)?;
-    let programa = sintactico::analizar(&tokens)?;
-    let mut revisado = semantico::revisar(&programa)?;
-    propiedad::prestar_parametros(&mut revisado);
-    propiedad::mover_ultimos_usos(&mut revisado);
-    Ok(paralelo::explicar(&revisado))
+    explicar_paralelismo_programa(&analizar(fuente)?)
+}
+
+pub fn explicar_paralelismo_programa(
+    programa: &ast::Programa,
+) -> Result<Vec<paralelo::Explicacion>, Error> {
+    Ok(paralelo::explicar(&revisado(programa, true)?))
 }
 
 /// Traduce el código de un archivo `.clb` a Python, con la misma salida que el programa
 /// compilado.
 pub fn traducir_a_python(fuente: &str, archivo: &str) -> Result<String, Error> {
-    let fuente = normalizar(fuente);
-    let tokens = lexico::analizar(&fuente)?;
-    let programa = sintactico::analizar(&tokens)?;
-    let revisado = semantico::revisar(&programa)?;
+    traducir_programa_a_python(&analizar(fuente)?, archivo)
+}
+
+pub fn traducir_programa_a_python(
+    programa: &ast::Programa,
+    archivo: &str,
+) -> Result<String, Error> {
+    let revisado = semantico::revisar(programa)?;
     if let Some(usado) = revisado.crates.first() {
         return Err(Error::nuevo(
             format!(

@@ -366,6 +366,16 @@ def _culebra_a_json(valor):
     return valor.valor
 
 
+def _afirmar(condicion):
+    if not condicion:
+        _falla("la afirmación falló")
+
+
+def _afirmar_con(condicion, mensaje):
+    if not condicion:
+        _falla(f"la afirmación falló: {mensaje}")
+
+
 def _maximo(lista):
     if not lista:
         _falla("max de una lista vacía")
@@ -580,17 +590,17 @@ def _archivo_lineas(ruta):
 
 const PRINCIPAL: &str = r#"
 
-def _linea_de(rastro):
-    """La línea de Culebra del marco más profundo de este archivo que corresponde a una."""
+def _ubicacion_de(rastro):
+    """El archivo y la línea de Culebra del marco más profundo de este archivo que tiene una."""
     archivo = _main.__code__.co_filename
-    linea = 0
+    ubicacion = None
     while rastro is not None:
         if rastro.tb_frame.f_code.co_filename == archivo:
             i = _bisect.bisect_right(_LINEAS_PYTHON, rastro.tb_lineno) - 1
             if i >= 0:
-                linea = _LINEAS_CULEBRA[i]
+                ubicacion = f"{_ARCHIVOS[_ARCHIVO_DE_LINEA[i]]}:{_LINEAS_CULEBRA[i]}"
         rastro = rastro.tb_next
-    return linea
+    return ubicacion
 
 
 def _main():
@@ -599,9 +609,9 @@ def _main():
     except _ErrorCulebra as error:
         sys.stdout.flush()
         print(f"error al ejecutar el programa: {error}", file=sys.stderr)
-        linea = _linea_de(error.__traceback__)
-        if linea:
-            print(f" --> {_ARCHIVO}:{linea}", file=sys.stderr)
+        ubicacion = _ubicacion_de(error.__traceback__)
+        if ubicacion:
+            print(f" --> {ubicacion}", file=sys.stderr)
         sys.exit(101)
 
 
@@ -653,20 +663,37 @@ pub fn traducir(programa: &Programa, archivo: &str) -> String {
     // para no mover ninguna de las líneas que describe.
     let mut python_lineas = Vec::new();
     let mut culebra_lineas = Vec::new();
+    let mut archivos: Vec<String> = Vec::new();
+    let mut archivo_de_linea = Vec::new();
     let mut linea = 1;
     let mut recorrido = 0;
     for (posicion, linea_culebra) in &traductor.lineas {
         linea += traductor.python[recorrido..*posicion].matches('\n').count();
         recorrido = *posicion;
         python_lineas.push(linea.to_string());
-        culebra_lineas.push(linea_culebra.to_string());
+        let (archivo, local) =
+            crate::generador::ubicar(*linea_culebra, &programa.archivos, archivo);
+        let indice = match archivos.iter().position(|a| a == archivo) {
+            Some(indice) => indice,
+            None => {
+                archivos.push(archivo.to_string());
+                archivos.len() - 1
+            }
+        };
+        culebra_lineas.push(local.to_string());
+        archivo_de_linea.push(indice.to_string());
     }
     let _ = write!(
         traductor.python,
-        "\n\n_ARCHIVO = {}\n_LINEAS_PYTHON = [{}]\n_LINEAS_CULEBRA = [{}]\n",
-        texto_python(archivo),
+        "\n\n_ARCHIVOS = [{}]\n_LINEAS_PYTHON = [{}]\n_LINEAS_CULEBRA = [{}]\n_ARCHIVO_DE_LINEA = [{}]\n",
+        archivos
+            .iter()
+            .map(|a| texto_python(a))
+            .collect::<Vec<_>>()
+            .join(", "),
         python_lineas.join(", "),
-        culebra_lineas.join(", ")
+        culebra_lineas.join(", "),
+        archivo_de_linea.join(", ")
     );
     traductor.python.push_str(PRINCIPAL);
     traductor.python

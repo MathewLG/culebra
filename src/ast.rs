@@ -4,6 +4,14 @@ use crate::error::Posicion;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Programa {
+    /// `importar geometria`: otros archivos `.clb` de la misma carpeta.
+    pub importaciones: Vec<(String, Posicion)>,
+    /// Lo llena quien carga los archivos: el nombre de cada módulo importado y el número de
+    /// su archivo en `archivos`.
+    pub modulos: Vec<(String, usize)>,
+    /// Los nombres de los archivos del programa, el principal primero. Una posición de un
+    /// archivo que no es el principal lleva su número en la línea (ver `error::LINEAS_POR_ARCHIVO`).
+    pub archivos: Vec<String>,
     pub usos: Vec<Uso>,
     pub estructuras: Vec<Estructura>,
     pub enumeraciones: Vec<Enumeracion>,

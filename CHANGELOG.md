@@ -6,6 +6,10 @@ Todos los cambios que se notan al usar Culebra. El formato sigue [Keep a Changel
 
 ### Agregado
 
+- Programas de varios archivos: `importar geometria` trae `geometria.clb`; sus nombres se usan con o sin el del módulo, y lo que empieza con `_` es privado. Los errores, al compilar y al ejecutar, dicen en qué archivo pasaron.
+- `culebra nuevo` crea un proyecto con `culebra.toml`; dentro de él, las órdenes no necesitan archivo. `[crates]` fija las versiones de los crates y `culebra.lock` guarda las exactas.
+- `culebra probar` corre las funciones `prueba_*`, y `afirmar(condición, mensaje)` detiene una prueba que falla.
+
 - Funciones integradas `max`, `min`, `abs`, `suma`, `redondear` y `ordenado`. Una función del programa con el mismo nombre gana.
 - Formato en los textos como en Python: `{x:.2f}`, `{n:,}`, `{p:.1%}`, `{t:>10}`, `{n:05d}`, `{x:.3e}`. El compilador revisa el formato y su tipo.
 - `es::json` con `json.leer` y `json.escribir`, y la enumeración `Json`. Lee y escribe igual que el módulo json de Python.

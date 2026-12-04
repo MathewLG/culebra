@@ -1,0 +1,10 @@
+importar calculos
+
+función principal():
+    imprimir(calculos.promedio([1.0, 2.0, 6.0]))
+
+función prueba_promedio():
+    afirmar(calculos.promedio([2.0, 4.0]) == 3.0)
+
+función prueba_promedio_vacio():
+    afirmar(calculos.promedio(Lista[Decimal]()) == 0.0, "el promedio de nada es cero")

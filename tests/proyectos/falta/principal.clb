@@ -1,0 +1,4 @@
+importar no_existe
+
+función principal():
+    imprimir(1)

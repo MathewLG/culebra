@@ -64,6 +64,9 @@ pub struct Programa {
     /// Si el programa usa `es::json`: el generador agrega entonces su apoyo, que nombra la
     /// enumeración `Json`.
     pub usa_json: bool,
+    /// Los nombres de los archivos del programa, el principal primero (ver
+    /// `error::LINEAS_POR_ARCHIVO`). Vacío si el programa es de un solo archivo.
+    pub archivos: Vec<String>,
     pub estructuras: Vec<Estructura>,
     pub enumeraciones: Vec<Enumeracion>,
     pub funciones: Vec<Funcion>,

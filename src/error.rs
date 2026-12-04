@@ -2,6 +2,10 @@
 
 use std::fmt::Write;
 
+/// Un programa de varios archivos se analiza como uno solo: las líneas del archivo `n` (el
+/// principal es el 0) empiezan en `n * LINEAS_POR_ARCHIVO`.
+pub const LINEAS_POR_ARCHIVO: usize = 1_000_000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Posicion {
     /// Empieza en 1.

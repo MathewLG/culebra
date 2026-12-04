@@ -1,0 +1,2 @@
+función doble(n: Entero) -> Entero:
+    regresa n + n
