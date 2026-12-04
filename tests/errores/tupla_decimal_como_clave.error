@@ -1,0 +1,6 @@
+error: una Tupla[Decimal, Decimal] no puede ser clave de un diccionario
+ --> tests/errores/tupla_decimal_como_clave.clb:2:15
+  |
+2 |     puntos = {(1.5, 2.0): "a"}
+  |               ^
+  = ayuda: las claves pueden ser Entero, Texto, Booleano o una Tupla de ellos

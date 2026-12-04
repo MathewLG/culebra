@@ -22,6 +22,8 @@ pub enum Tipo {
     Opcion(Box<Tipo>),
     Resultado(Box<Tipo>, Box<Tipo>),
     Diccionario(Box<Tipo>, Box<Tipo>),
+    /// `Tupla[Entero, Texto]`: valores fijos de distintos tipos, como una tupla de Python.
+    Tupla(Vec<Tipo>),
 }
 
 impl Tipo {
@@ -40,6 +42,10 @@ impl Tipo {
             }
             Tipo::Diccionario(clave, valor) => {
                 format!("Diccionario[{}, {}]", clave.nombre(), valor.nombre())
+            }
+            Tipo::Tupla(elementos) => {
+                let nombres: Vec<String> = elementos.iter().map(Tipo::nombre).collect();
+                format!("Tupla[{}]", nombres.join(", "))
             }
         }
     }
@@ -234,6 +240,13 @@ pub enum FormaExpresion {
     },
     /// `{clave: valor, ...}` o un diccionario vacío.
     Diccionario(Vec<(Expresion, Expresion)>),
+    /// `(a, b)`
+    Tupla(Vec<Expresion>),
+    /// `tupla[1]`: el índice siempre está escrito en el programa y ya se revisó.
+    ElementoTupla {
+        tupla: Box<Expresion>,
+        indice: usize,
+    },
     /// `[elemento para variables en fuente si condicion]`
     Comprension {
         elemento: Box<Expresion>,

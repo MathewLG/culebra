@@ -162,6 +162,9 @@ def _repr(valor):
         return "nada"
     if isinstance(valor, list):
         return "[" + ", ".join(_repr(x) for x in valor) + "]"
+    if isinstance(valor, tuple):
+        coma = "," if len(valor) == 1 else ""
+        return "(" + ", ".join(_repr(x) for x in valor) + coma + ")"
     if isinstance(valor, dict):
         return "{" + ", ".join(_repr(k) + ": " + _repr(v) for k, v in valor.items()) + "}"
     if isinstance(valor, _Valor):
@@ -990,6 +993,16 @@ impl Traductor {
             | FormaExpresion::Mover(nombre)
             | FormaExpresion::Prestado(nombre) => variable(nombre),
             FormaExpresion::Actual => "_actual".to_string(),
+            FormaExpresion::Tupla(elementos) => {
+                let partes: Vec<String> = elementos.iter().map(|e| self.expresion(e)).collect();
+                match partes.as_slice() {
+                    [uno] => format!("({uno},)"),
+                    _ => format!("({})", partes.join(", ")),
+                }
+            }
+            FormaExpresion::ElementoTupla { tupla, indice } => {
+                format!("{}[{indice}]", self.expresion(tupla))
+            }
             FormaExpresion::Llamada {
                 nombre,
                 argumentos,

@@ -168,6 +168,12 @@ pub enum Sentencia {
         valor: Expresion,
         posicion: Posicion,
     },
+    /// `a, b = valor`: cada nombre recibe un elemento de una tupla.
+    Desempacar {
+        nombres: Vec<String>,
+        valor: Expresion,
+        posicion: Posicion,
+    },
     /// `si` con sus `sino si` en `ramas`, y el `sino` final opcional.
     Si {
         ramas: Vec<(Expresion, Vec<Sentencia>)>,
@@ -206,6 +212,7 @@ impl Sentencia {
         match self {
             Sentencia::Expresion(expresion) => expresion.posicion(),
             Sentencia::Asignacion { posicion, .. }
+            | Sentencia::Desempacar { posicion, .. }
             | Sentencia::Si { posicion, .. }
             | Sentencia::Mientras { posicion, .. }
             | Sentencia::Para { posicion, .. }
@@ -265,6 +272,11 @@ pub enum Expresion {
     },
     /// `[a, b, c]`
     Lista {
+        elementos: Vec<Expresion>,
+        posicion: Posicion,
+    },
+    /// `(a, b)`, o `a, b` después de `=` o de `regresa`.
+    Tupla {
         elementos: Vec<Expresion>,
         posicion: Posicion,
     },
@@ -328,6 +340,7 @@ impl Expresion {
             | Expresion::Campo { posicion, .. }
             | Expresion::Indice { posicion, .. }
             | Expresion::Lista { posicion, .. }
+            | Expresion::Tupla { posicion, .. }
             | Expresion::Construir { posicion, .. }
             | Expresion::Nada { posicion }
             | Expresion::Diccionario { posicion, .. }

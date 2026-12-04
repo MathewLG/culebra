@@ -35,11 +35,14 @@ enum Tipo {
     /// La enumeración `Color` que todo programa generado define.
     Color,
     Diccionario,
+    /// `Tupla[Entero, Texto]`
+    Par,
 }
 
 const TIPOS: [Tipo; 4] = [Tipo::Entero, Tipo::Decimal, Tipo::Texto, Tipo::Booleano];
 
-const TODOS: [Tipo; 11] = [
+const TODOS: [Tipo; 12] = [
+    Tipo::Par,
     Tipo::Diccionario,
     Tipo::Entero,
     Tipo::Decimal,
@@ -99,6 +102,7 @@ impl Tipo {
             Tipo::ResultadoEntero => "Resultado[Entero, Texto]",
             Tipo::Color => "Color",
             Tipo::Diccionario => "Diccionario[Texto, Entero]",
+            Tipo::Par => "Tupla[Entero, Texto]",
         }
     }
 }
@@ -341,6 +345,22 @@ impl Generador {
     }
 
     fn sentencia(&mut self, sangria: usize) {
+        let pares = self.visibles(Tipo::Par, false);
+        if !pares.is_empty() && self.azar.probabilidad(4) {
+            let par = self.azar.elegir(&pares).clone();
+            // Sin nombres peligrosos: en una tupla, `_` descarta el elemento.
+            let a = self.nombre_comun("v");
+            let b = self.nombre_comun("v");
+            // A veces se reparte a mano con los nombres al revés, para probar el intercambio.
+            if self.azar.probabilidad(30) {
+                self.linea(sangria, &format!("{b}, {a} = {par}[-1], {par}[0]"));
+            } else {
+                self.linea(sangria, &format!("{a}, {b} = {par}"));
+            }
+            self.declarar(a, Tipo::Entero, false);
+            self.declarar(b, Tipo::Texto, false);
+            return;
+        }
         let cajas = self.visibles(Tipo::Caja, false);
         if !cajas.is_empty() && self.azar.probabilidad(4) {
             let caja = self.azar.elegir(&cajas).clone();
@@ -698,6 +718,10 @@ impl Generador {
                 return self.llamada(indice, p);
             }
         }
+        if matches!(tipo, Tipo::Entero | Tipo::Texto) && self.azar.probabilidad(5) {
+            let indice = if tipo == Tipo::Entero { "0" } else { "-1" };
+            return format!("{}[{indice}]", self.expresion(Tipo::Par, p));
+        }
         if tipo == Tipo::Entero && self.azar.probabilidad(5) {
             let caja = self.expresion(Tipo::Caja, p);
             let k = self.expresion(Tipo::Entero, p);
@@ -911,6 +935,11 @@ impl Generador {
                     format!("{{{clave}: {valor}, \"fijo\": 1}}")
                 }
             }
+            Tipo::Par => {
+                let a = self.expresion(Tipo::Entero, p);
+                let b = self.expresion(Tipo::Texto, p);
+                format!("({a}, {b})")
+            }
             Tipo::OpcionEntero => format!("algo({})", self.expresion(Tipo::Entero, p)),
             Tipo::ResultadoEntero => {
                 let funcion = *self.azar.elegir(&["mitad", "cuarto"]);
@@ -1031,6 +1060,7 @@ impl Generador {
             Tipo::ResultadoEntero => "mitad(4)".to_string(),
             Tipo::Color => "Color.Rojo".to_string(),
             Tipo::Diccionario => "{\"a\": 1}".to_string(),
+            Tipo::Par => "(1, \"uno\")".to_string(),
         }
     }
 

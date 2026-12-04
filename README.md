@@ -52,6 +52,7 @@ Culebra traduce tu programa a Rust y deja que el compilador de Rust lo convierta
       función depositar(yo, monto: Entero):
           yo.saldo += monto
   ```
+- **Tuplas:** `par = (3, "tres")`, `par[0]`, el tipo `Tupla[Entero, Texto]`, `regresa cociente, residuo` y `c, r = dividir(17, 5)`. `a, b = b, a` intercambia. Una lista de tuplas se recorre con `para n, letra en pares:`, se ordena y sirve como clave de un diccionario (`{(0, 0): "X"}`). El índice va escrito en el programa, porque cada elemento puede tener otro tipo.
 - **Constantes:** `LIMITE = 100` fuera de las funciones, en mayúsculas. Su valor se calcula con números, textos, Booleanos y otras constantes; no se puede reasignar. De un módulo se leen como `config.LIMITE`.
 - **Métodos de Texto:** `minúsculas`, `mayúsculas`, `recortar`, `separar`, `reemplazar`, `empieza_con`, `termina_con`, `buscar`, `contar` y `unir`. También `texto[0]` y `para letra en texto:`.
 - **Argumentos con nombre** en funciones y estructuras: `area(alto = 2, ancho = 3)`.

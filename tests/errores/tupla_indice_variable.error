@@ -1,0 +1,6 @@
+error: el índice de una tupla tiene que ser un número escrito, como t[0]
+ --> tests/errores/tupla_indice_variable.clb:4:18
+  |
+4 |     imprimir(par[i])
+  |                  ^
+  = ayuda: cada elemento de una tupla puede tener otro tipo, así que Culebra necesita saber cuál lees; para recorrer valores usa una Lista

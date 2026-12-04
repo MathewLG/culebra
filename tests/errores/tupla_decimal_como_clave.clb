@@ -1,0 +1,3 @@
+función principal():
+    puntos = {(1.5, 2.0): "a"}
+    imprimir(puntos)
