@@ -120,7 +120,7 @@ fn escapa(cuerpo: &[Sentencia], parametro: &str) -> bool {
             }
             FormaSentencia::AsignarIndice { objeto, valor, .. }
             | FormaSentencia::AsignarCampo { objeto, valor, .. } => {
-                raices.push((objeto, !usa_actual(valor)));
+                raices.push((objeto, se_presta_al_asignar(objeto, valor)));
             }
             FormaSentencia::ParaEn {
                 coleccion, cuerpo, ..
@@ -673,7 +673,7 @@ fn prestadas_en(sentencia: &Sentencia) -> Vivas {
     match &sentencia.forma {
         FormaSentencia::AsignarIndice { objeto, valor, .. }
         | FormaSentencia::AsignarCampo { objeto, valor, .. }
-            if !usa_actual(valor) =>
+            if se_presta_al_asignar(objeto, valor) =>
         {
             agregar(objeto);
         }
@@ -910,6 +910,17 @@ fn hijos(expresion: &mut Expresion) -> Vec<&mut Expresion> {
     }
 }
 
+/// Si `objeto[i] = valor` u `objeto.campo = valor` toma el objeto prestado. Con `+=` (el
+/// valor usa el actual) el objeto se evalúa antes que el valor, como en Python; si el objeto
+/// es una variable, ninguna expresión puede reasignarla en medio, así que basta prestarla.
+pub fn se_presta_al_asignar(objeto: &Expresion, valor: &Expresion) -> bool {
+    !usa_actual(valor)
+        || matches!(
+            objeto.forma,
+            FormaExpresion::Variable(_) | FormaExpresion::Mover(_) | FormaExpresion::Prestado(_)
+        )
+}
+
 fn usa_actual(expresion: &Expresion) -> bool {
     match &expresion.forma {
         FormaExpresion::Actual => true,
@@ -925,7 +936,7 @@ fn contar_sentencia(sentencia: &Sentencia, conteo: &mut Estadisticas) {
     let prestada_aqui = |expresion: &Expresion| match &sentencia.forma {
         FormaSentencia::AsignarIndice { objeto, valor, .. }
         | FormaSentencia::AsignarCampo { objeto, valor, .. } => {
-            !usa_actual(valor) && std::ptr::eq(objeto, expresion)
+            se_presta_al_asignar(objeto, valor) && std::ptr::eq(objeto, expresion)
         }
         FormaSentencia::ParaEn {
             coleccion, cuerpo, ..

@@ -1275,8 +1275,8 @@ impl Generador {
             } if matches!(objeto.tipo, Tipo::Diccionario(..)) => {
                 let texto = if usa_actual(valor) {
                     format!(
-                        "{{ let culebra_objeto = {}; let culebra_i = {}; let culebra_actual = culebra_dicc_leer(&culebra_objeto, culebra_i.clone()); let culebra_valor = {}; culebra_dicc_poner(&culebra_objeto, culebra_i, culebra_valor); }}",
-                        expresion_rust(objeto),
+                        "{{ let culebra_objeto = {}; let culebra_i = {}; let culebra_actual = culebra_dicc_leer(culebra_objeto, culebra_i.clone()); let culebra_valor = {}; culebra_dicc_poner(culebra_objeto, culebra_i, culebra_valor); }}",
+                        objeto_para_actualizar(objeto),
                         expresion_rust(indice),
                         expresion_rust(valor)
                     )
@@ -1298,8 +1298,8 @@ impl Generador {
                 // Python evalúa `a[i] = v` empezando por `v`, y `a[i] += v` empezando por `a[i]`.
                 let texto = if usa_actual(valor) {
                     format!(
-                        "{{ let culebra_objeto = {}; let culebra_i = {}; let culebra_actual = culebra_indice(&culebra_objeto, culebra_i); let culebra_valor = {}; culebra_poner(&culebra_objeto, culebra_i, culebra_valor); }}",
-                        expresion_rust(objeto),
+                        "{{ let culebra_objeto = {}; let culebra_i = {}; let culebra_actual = culebra_indice(culebra_objeto, culebra_i); let culebra_valor = {}; culebra_poner(culebra_objeto, culebra_i, culebra_valor); }}",
+                        objeto_para_actualizar(objeto),
                         expresion_rust(indice),
                         expresion_rust(valor)
                     )
@@ -1321,8 +1321,8 @@ impl Generador {
                 let campo = variable(campo);
                 let texto = if usa_actual(valor) {
                     format!(
-                        "{{ let culebra_objeto = {}; let culebra_actual = culebra_leer(&culebra_objeto, |o| o.{campo}.clone()); let culebra_valor = {}; culebra_objeto.borrow_mut().{campo} = culebra_valor; }}",
-                        expresion_rust(objeto),
+                        "{{ let culebra_objeto = {}; let culebra_actual = culebra_leer(culebra_objeto, |o| o.{campo}.clone()); let culebra_valor = {}; culebra_objeto.borrow_mut().{campo} = culebra_valor; }}",
+                        objeto_para_actualizar(objeto),
                         expresion_rust(valor)
                     )
                 } else {
@@ -1787,6 +1787,17 @@ fn variable(nombre: &str) -> String {
 }
 
 /// Si una expresión usa el valor anterior de una asignación compuesta.
+/// El objeto de `a[i] += v` o `a.campo += v`, como referencia: prestado si es una variable
+/// (ver `propiedad::se_presta_al_asignar`), o una referencia a un valor temporal si no.
+fn objeto_para_actualizar(objeto: &Expresion) -> String {
+    match objeto.forma {
+        FormaExpresion::Variable(_) | FormaExpresion::Mover(_) | FormaExpresion::Prestado(_) => {
+            format!("&{}", prestado(objeto))
+        }
+        _ => format!("&{}", expresion_rust(objeto)),
+    }
+}
+
 fn usa_actual(expresion: &Expresion) -> bool {
     match &expresion.forma {
         FormaExpresion::Actual => true,

@@ -1,0 +1,5 @@
+Cuenta(saldo=175, movimientos=2)
+[11, 12, 13]
+[24, 12]
+{'sol': 2}
+[Cuenta(saldo=1, movimientos=0), Cuenta(saldo=42, movimientos=0)]

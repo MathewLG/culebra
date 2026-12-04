@@ -99,7 +99,7 @@ Medido en una máquina de 2 núcleos. En spectral-norm, Culebra reparte solo los
 
 En cálculo numérico, Culebra ya cumple la meta del proyecto: al menos 20 veces más rápido que Python y a menos del doble de Rust escrito a mano. Donde abundan los textos y diccionarios, todavía paga el costo de compartir cada valor con `Rc`. Bajar ese costo es el trabajo de la fase 4.
 
-**La métrica del proyecto** es qué parte de las lecturas de valores compartidos (textos, listas, estructuras) todavía copia un `Rc`. El análisis de propiedad mueve el valor en su última lectura y lo presta donde solo se lee, también entre funciones: un parámetro que la función solo lee se recibe como `&T`, y la lista que recorre un `para` se presta durante todo el ciclo. En todos los programas de prueba, **8.9%** de las lecturas se cuentan con `Rc`: de 349 lecturas, 26 se mueven, 292 se prestan y 31 se cuentan. La meta es bajar de 5%. `culebra estadisticas programa.clb` da la cifra para un programa.
+**La métrica del proyecto** es qué parte de las lecturas de valores compartidos (textos, listas, estructuras) todavía copia un `Rc`. El análisis de propiedad mueve el valor en su última lectura y lo presta donde solo se lee, también entre funciones: un parámetro que la función solo lee o modifica por dentro (`p.x += 1`, `lista[i] = v`) se recibe como `&T`, y la lista que recorre un `para` se presta durante todo el ciclo. En todos los programas de prueba, **2.5%** de las lecturas se cuentan con `Rc`: de 394 lecturas, 25 se mueven, 359 se prestan y 10 se cuentan. La meta era bajar de 5%. Las que quedan son, sobre todo, alias que Python también comparte (`b = a`) y valores que se guardan dentro de otro. `culebra estadisticas programa.clb` da la cifra para un programa.
 
 ## Crates de Rust
 
