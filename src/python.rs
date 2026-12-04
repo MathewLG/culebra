@@ -20,7 +20,19 @@ use crate::ir::{
 };
 
 const APOYO: &str = r#"import sys
+
+# Un programa llamado _json.clb se traduce a _json.py, que taparía el módulo json de Python:
+# los módulos de la biblioteca se importan sin la carpeta del programa en la ruta.
+_carpeta_del_programa = sys.path.pop(0) if sys.path else None
+import bisect as _bisect
+import json as _json
+import math as _math
+import os as _os
+import random as _random
+import time as _time
 from dataclasses import dataclass
+if _carpeta_del_programa is not None:
+    sys.path.insert(0, _carpeta_del_programa)
 
 sys.setrecursionlimit(100000)
 
@@ -315,6 +327,45 @@ def _formatear(valor, formato):
     return format(valor, formato)
 
 
+def _json_leer(texto):
+    try:
+        crudo = _json.loads(texto)
+    except (ValueError, RecursionError):
+        return _Error("el texto no es JSON válido")
+    return _Ok(_json_a_culebra(crudo))
+
+
+def _json_a_culebra(valor):
+    if valor is None:
+        return Json.Nulo()
+    if isinstance(valor, bool):
+        return Json.Booleano(valor)
+    if isinstance(valor, (int, float)):
+        try:
+            return Json.Numero(float(valor))
+        except OverflowError:
+            return Json.Numero(float("inf") if valor > 0 else float("-inf"))
+    if isinstance(valor, str):
+        return Json.Texto(valor)
+    if isinstance(valor, list):
+        return Json.Lista([_json_a_culebra(v) for v in valor])
+    return Json.Objeto({clave: _json_a_culebra(v) for clave, v in valor.items()})
+
+
+def _json_escribir(valor):
+    return _json.dumps(_culebra_a_json(valor), ensure_ascii=False)
+
+
+def _culebra_a_json(valor):
+    if isinstance(valor, Json.Nulo):
+        return None
+    if isinstance(valor, Json.Lista):
+        return [_culebra_a_json(v) for v in valor.valores]
+    if isinstance(valor, Json.Objeto):
+        return {clave: _culebra_a_json(v) for clave, v in valor.campos.items()}
+    return valor.valor
+
+
 def _maximo(lista):
     if not lista:
         _falla("max de una lista vacía")
@@ -350,8 +401,7 @@ def _suma_decimales(lista):
 
 
 def _redondear(x):
-    import math
-    if math.isnan(x) or math.isinf(x):
+    if _math.isnan(x) or _math.isinf(x):
         _falla("este Decimal no cabe en un Entero")
     return _a_entero(float(round(x)))
 
@@ -367,117 +417,98 @@ def _ordenado(lista):
 
 
 def _mate_pi():
-    import math
-    return math.pi
+    return _math.pi
 
 
 def _mate_e():
-    import math
-    return math.e
+    return _math.e
 
 
 def _mate_raiz(x):
-    import math
     if x < 0:
         _falla("no existe la raíz de un número negativo")
-    return math.sqrt(x)
+    return _math.sqrt(x)
 
 
 def _mate_piso(x):
-    import math
-    if math.isnan(x) or math.isinf(x):
+    if _math.isnan(x) or _math.isinf(x):
         _falla("este Decimal no cabe en un Entero")
-    return _a_entero(float(math.floor(x)))
+    return _a_entero(float(_math.floor(x)))
 
 
 def _mate_techo(x):
-    import math
-    if math.isnan(x) or math.isinf(x):
+    if _math.isnan(x) or _math.isinf(x):
         _falla("este Decimal no cabe en un Entero")
-    return _a_entero(float(math.ceil(x)))
+    return _a_entero(float(_math.ceil(x)))
 
 
 def _mate_seno(x):
-    import math
-    return math.sin(x)
+    return _math.sin(x)
 
 
 def _mate_coseno(x):
-    import math
-    return math.cos(x)
+    return _math.cos(x)
 
 
 def _mate_tangente(x):
-    import math
-    return math.tan(x)
+    return _math.tan(x)
 
 
 def _mate_exp(x):
-    import math
     try:
-        return math.exp(x)
+        return _math.exp(x)
     except OverflowError:
         _falla("exp dio un resultado demasiado grande para un Decimal")
 
 
 def _mate_log(x):
-    import math
     if x <= 0:
         _falla("el logaritmo solo existe para números positivos")
-    return math.log(x)
+    return _math.log(x)
 
 
 def _mate_log10(x):
-    import math
     if x <= 0:
         _falla("el logaritmo solo existe para números positivos")
-    return math.log10(x)
+    return _math.log10(x)
 
 
 def _tiempo_ahora():
-    import time
-    return time.time()
+    return _time.time()
 
 
 def _tiempo_reloj():
-    import time
-    return time.perf_counter()
+    return _time.perf_counter()
 
 
 def _tiempo_dormir(segundos):
-    import time
     if not segundos >= 0:
         _falla("dormir no recibe un tiempo negativo")
-    time.sleep(segundos)
+    _time.sleep(segundos)
 
 
 def _azar_semilla(semilla):
-    import random
-    random.seed(semilla)
+    _random.seed(semilla)
 
 
 def _azar_entero(minimo, maximo):
-    import random
     if maximo < minimo:
         _falla("azar.entero necesita que el mínimo no pase del máximo")
-    return random.randint(minimo, maximo)
+    return _random.randint(minimo, maximo)
 
 
 def _azar_decimal():
-    import random
-    return random.random()
+    return _random.random()
 
 
 def _azar_elegir(lista):
-    import random
     if not lista:
         _falla("no se puede elegir de una lista vacía")
-    return random.choice(lista)
+    return _random.choice(lista)
 
 
 def _azar_barajar(lista):
-    import random
-    random.shuffle(lista)
+    _random.shuffle(lista)
 
 
 def _archivo_guardar(ruta, texto, modo):
@@ -503,9 +534,8 @@ def _archivo_agregar(ruta, texto):
 
 
 def _archivo_borrar(ruta):
-    import os
     try:
-        os.remove(ruta)
+        _os.remove(ruta)
         return
     except FileNotFoundError:
         motivo = "no existe"
@@ -517,8 +547,7 @@ def _archivo_borrar(ruta):
 
 
 def _archivo_existe(ruta):
-    import os
-    return os.path.exists(ruta)
+    return _os.path.exists(ruta)
 
 
 def _leer_linea():
@@ -539,8 +568,7 @@ def _sistema_salir(codigo):
 
 
 def _sistema_variable(nombre):
-    import os
-    return os.environ.get(nombre)
+    return _os.environ.get(nombre)
 
 
 def _archivo_lineas(ruta):
@@ -554,12 +582,11 @@ const PRINCIPAL: &str = r#"
 
 def _linea_de(rastro):
     """La línea de Culebra del marco más profundo de este archivo que corresponde a una."""
-    import bisect
     archivo = _main.__code__.co_filename
     linea = 0
     while rastro is not None:
         if rastro.tb_frame.f_code.co_filename == archivo:
-            i = bisect.bisect_right(_LINEAS_PYTHON, rastro.tb_lineno) - 1
+            i = _bisect.bisect_right(_LINEAS_PYTHON, rastro.tb_lineno) - 1
             if i >= 0:
                 linea = _LINEAS_CULEBRA[i]
         rastro = rastro.tb_next
