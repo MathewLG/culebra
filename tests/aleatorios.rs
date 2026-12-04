@@ -623,14 +623,23 @@ impl Generador {
                     format!("{valor}.valor_o({})", self.expresion(Tipo::Entero, p))
                 }
                 _ => {
-                    let operador = *self.azar.elegir(&["+", "-", "*", "//", "%"]);
+                    let operador = *self.azar.elegir(&["+", "-", "*", "//", "%", "**"]);
                     let a = self.expresion(Tipo::Entero, p);
-                    let b = self.lado_derecho(operador, Tipo::Entero, p);
+                    // Exponentes chicos: con uno al azar casi toda potencia se desborda.
+                    let b = if operador == "**" {
+                        self.azar.elegir(&["0", "1", "2", "3"]).to_string()
+                    } else {
+                        self.lado_derecho(operador, Tipo::Entero, p)
+                    };
                     format!("({a} {operador} {b})")
                 }
             },
             Tipo::Decimal => match self.azar.hasta(5) {
                 0 => format!("(-{})", self.expresion(Tipo::Decimal, p)),
+                1 if self.azar.probabilidad(30) => {
+                    let exponente = *self.azar.elegir(&["0.5", "2", "-1.5", "3.0"]);
+                    format!("({} ** {exponente})", self.expresion(Tipo::Decimal, p))
+                }
                 1 => format!("decimal({})", self.expresion(Tipo::Entero, p)),
                 2 => {
                     let a = self.numero(p);

@@ -2516,7 +2516,7 @@ fn binaria(
         O::Suma if a == Tipo::Texto && b == Tipo::Texto => {
             Some(construir(Tipo::Texto, izquierda, derecha))
         }
-        O::Suma | O::Resta | O::Multiplicacion | O::DivisionEntera | O::Residuo
+        O::Suma | O::Resta | O::Multiplicacion | O::DivisionEntera | O::Residuo | O::Potencia
             if ambos_numeros =>
         {
             Some(numerica(Tipo::Entero, izquierda, derecha))

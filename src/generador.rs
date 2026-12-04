@@ -64,6 +64,38 @@ fn culebra_residuo(a: i64, b: i64) -> i64 {
     if residuo != 0 && ((residuo < 0) != (b < 0)) { residuo + b } else { residuo }
 }
 
+/// `**` con Enteros. Un exponente negativo daría un Decimal, así que es un error.
+fn culebra_potencia(base: i64, exponente: i64) -> i64 {
+    if exponente < 0 {
+        culebra_falla("un exponente negativo da un Decimal; escribe decimal(base) ** exponente");
+    }
+    let resultado = u32::try_from(exponente).ok().and_then(|e| base.checked_pow(e));
+    match (resultado, base) {
+        (Some(valor), _) => valor,
+        (None, 0 | 1) => base,
+        (None, -1) => if exponente % 2 == 0 { 1 } else { -1 },
+        (None, _) => culebra_falla("una potencia dio un resultado que no cabe en un Entero"),
+    }
+}
+
+/// `**` con Decimales, con los mismos errores que Python en lugar de infinitos o números
+/// complejos.
+fn culebra_potencia_decimal(base: f64, exponente: f64) -> f64 {
+    if base == 0.0 && exponente < 0.0 {
+        culebra_falla("división entre cero");
+    }
+    if base < 0.0 && exponente.is_finite() && exponente.fract() != 0.0 {
+        culebra_falla("una potencia con base negativa y exponente con decimales no da un número real");
+    }
+    // Con un exponente fijo como 0.5, LLVM cambia `powf` por una raíz cuadrada, que a veces
+    // difiere en el último dígito del `pow` de C que usa Python. `black_box` lo evita.
+    let resultado = base.powf(std::hint::black_box(exponente));
+    if resultado.is_infinite() && base.is_finite() && exponente.is_finite() {
+        culebra_falla("una potencia dio un resultado demasiado grande para un Decimal");
+    }
+    resultado
+}
+
 fn culebra_dividir(a: f64, b: f64) -> f64 {
     if b == 0.0 {
         culebra_falla("división entre cero");
@@ -860,7 +892,7 @@ impl Generador {
                     format!(
                         "{{ let culebra_valor = {}; culebra_dicc_poner(&{}, {}, culebra_valor); }}",
                         expresion_rust(valor),
-                        expresion_rust(objeto),
+                        prestado(objeto),
                         expresion_rust(indice)
                     )
                 };
@@ -883,7 +915,7 @@ impl Generador {
                     format!(
                         "{{ let culebra_valor = {}; culebra_poner(&{}, {}, culebra_valor); }}",
                         expresion_rust(valor),
-                        expresion_rust(objeto),
+                        prestado(objeto),
                         expresion_rust(indice)
                     )
                 };
@@ -1145,7 +1177,11 @@ impl Generador {
 /// colección. Una lista se recorre por índice, revisando el largo en cada vuelta como
 /// Python, para que el cuerpo pueda cambiarla sin que haya un préstamo abierto.
 fn recorrido(variables: &[String], coleccion: &Expresion, n: usize) -> (String, String) {
-    let valor = expresion_rust(coleccion);
+    let valor = if coleccion.tipo == Tipo::Texto {
+        prestado(coleccion)
+    } else {
+        expresion_rust(coleccion)
+    };
     let primera = variable(&variables[0]);
     match &coleccion.tipo {
         Tipo::Texto => (
@@ -1262,7 +1298,7 @@ fn expresion_rust(expresion: &Expresion) -> String {
         FormaExpresion::Variable(nombre) if !expresion.tipo.es_copia() => {
             format!("{}.clone()", variable(nombre))
         }
-        FormaExpresion::Variable(nombre) => variable(nombre),
+        FormaExpresion::Variable(nombre) | FormaExpresion::Mover(nombre) => variable(nombre),
         FormaExpresion::Actual if !expresion.tipo.es_copia() => {
             "culebra_actual.clone()".to_string()
         }
@@ -1319,7 +1355,7 @@ fn expresion_rust(expresion: &Expresion) -> String {
         }
         FormaExpresion::Campo { objeto, campo } => format!(
             "culebra_leer(&{}, |o| o.{}.clone())",
-            expresion_rust(objeto),
+            prestado(objeto),
             variable(campo)
         ),
         FormaExpresion::Indice { objeto, indice }
@@ -1327,18 +1363,18 @@ fn expresion_rust(expresion: &Expresion) -> String {
         {
             format!(
                 "culebra_dicc_leer(&{}, {})",
-                expresion_rust(objeto),
+                prestado(objeto),
                 expresion_rust(indice)
             )
         }
         FormaExpresion::Indice { objeto, indice } if objeto.tipo == Tipo::Texto => format!(
             "culebra_letra(&{}, {})",
-            expresion_rust(objeto),
+            prestado(objeto),
             expresion_rust(indice)
         ),
         FormaExpresion::Indice { objeto, indice } => format!(
             "culebra_indice(&{}, {})",
-            expresion_rust(objeto),
+            prestado(objeto),
             expresion_rust(indice)
         ),
         FormaExpresion::Metodo {
@@ -1397,12 +1433,12 @@ fn expresion_rust(expresion: &Expresion) -> String {
         FormaExpresion::AEntero(valor) => format!("culebra_a_entero({})", expresion_rust(valor)),
         FormaExpresion::ADecimal(valor) => format!("(({}) as f64)", expresion_rust(valor)),
         FormaExpresion::Longitud(valor) if valor.tipo == Tipo::Texto => {
-            format!("(({}).chars().count() as i64)", expresion_rust(valor))
+            format!("(({}).chars().count() as i64)", prestado(valor))
         }
         FormaExpresion::Longitud(valor) if matches!(valor.tipo, Tipo::Diccionario(..)) => {
-            format!("culebra_dicc_largo(&{})", expresion_rust(valor))
+            format!("culebra_dicc_largo(&{})", prestado(valor))
         }
-        FormaExpresion::Longitud(valor) => format!("culebra_largo(&{})", expresion_rust(valor)),
+        FormaExpresion::Longitud(valor) => format!("culebra_largo(&{})", prestado(valor)),
         FormaExpresion::Diccionario(pares) => {
             let Tipo::Diccionario(clave, valor) = &expresion.tipo else {
                 unreachable!("un diccionario siempre tiene tipo Diccionario");
@@ -1470,10 +1506,7 @@ fn expresion_rust(expresion: &Expresion) -> String {
         FormaExpresion::Archivo {
             funcion,
             argumentos,
-        } => format!(
-            "culebra_archivo_{funcion}(&{})",
-            expresion_rust(&argumentos[0])
-        ),
+        } => format!("culebra_archivo_{funcion}(&{})", prestado(&argumentos[0])),
         FormaExpresion::Unaria { operador, operando } => {
             let operando_rust = expresion_rust(operando);
             match (operador, &operando.tipo) {
@@ -1502,18 +1535,30 @@ fn tipo_interno(tipo: &Tipo, indice: usize) -> String {
     }
 }
 
-fn metodo_rust(objeto: &Expresion, metodo: &str, argumentos: &[Expresion]) -> String {
-    let objeto_rust = expresion_rust(objeto);
-    let argumentos: Vec<String> = argumentos.iter().map(expresion_rust).collect();
+fn metodo_rust(objeto: &Expresion, metodo: &str, argumentos_ir: &[Expresion]) -> String {
+    let objeto_rust = if matches!(
+        objeto.tipo,
+        Tipo::Lista(_) | Tipo::Texto | Tipo::Diccionario(..)
+    ) {
+        prestado(objeto)
+    } else {
+        expresion_rust(objeto)
+    };
+    let argumentos: Vec<String> = argumentos_ir.iter().map(expresion_rust).collect();
+    // Los argumentos que la función de apoyo recibe por referencia.
+    let prestados: Vec<String> = argumentos_ir.iter().map(prestado).collect();
     match (&objeto.tipo, metodo, argumentos.as_slice()) {
-        (Tipo::Diccionario(..), "obtener", [clave]) => {
-            return format!("culebra_dicc_obtener(&{objeto_rust}, &{clave})");
+        (Tipo::Diccionario(..), "obtener", [_]) => {
+            return format!("culebra_dicc_obtener(&{objeto_rust}, &{})", prestados[0]);
         }
-        (Tipo::Diccionario(..), "obtener", [clave, otro]) => {
-            return format!("culebra_dicc_obtener_o(&{objeto_rust}, &{clave}, {otro})");
+        (Tipo::Diccionario(..), "obtener", [_, otro]) => {
+            return format!(
+                "culebra_dicc_obtener_o(&{objeto_rust}, &{}, {otro})",
+                prestados[0]
+            );
         }
-        (Tipo::Diccionario(..), "quitar", [clave]) => {
-            return format!("culebra_dicc_quitar(&{objeto_rust}, &{clave})");
+        (Tipo::Diccionario(..), "quitar", [_]) => {
+            return format!("culebra_dicc_quitar(&{objeto_rust}, &{})", prestados[0]);
         }
         (Tipo::Diccionario(..), otro, _) => return format!("culebra_dicc_{otro}(&{objeto_rust})"),
         (Tipo::Lista(_), "tomar", [n]) => return format!("culebra_tomar(&{objeto_rust}, {n})"),
@@ -1540,10 +1585,10 @@ fn metodo_rust(objeto: &Expresion, metodo: &str, argumentos: &[Expresion]) -> St
         (Tipo::Lista(_), "sacar", 1) => "culebra_sacar_en",
         (Tipo::Lista(_), "sacar", _) => "culebra_sacar",
         (Tipo::Lista(_), "posicion", _) => {
-            return format!("culebra_posicion_de(&{objeto_rust}, &{})", argumentos[0]);
+            return format!("culebra_posicion_de(&{objeto_rust}, &{})", prestados[0]);
         }
         (Tipo::Lista(_), "contar", _) => {
-            return format!("culebra_contar(&{objeto_rust}, &{})", argumentos[0]);
+            return format!("culebra_contar(&{objeto_rust}, &{})", prestados[0]);
         }
         (Tipo::Lista(_), otro, _) => {
             return format!(
@@ -1560,14 +1605,14 @@ fn metodo_rust(objeto: &Expresion, metodo: &str, argumentos: &[Expresion]) -> St
         (_, otro, _) => {
             return format!(
                 "culebra_{otro}(&{objeto_rust}{})",
-                argumentos
+                prestados
                     .iter()
                     .map(|a| format!(", &{a}"))
                     .collect::<String>()
             );
         }
     };
-    let referencias: String = argumentos.iter().map(|a| format!(", &{a}")).collect();
+    let referencias: String = prestados.iter().map(|a| format!(", &{a}")).collect();
     let valores: String = argumentos.iter().map(|a| format!(", {a}")).collect();
     match funcion {
         "culebra_sacar_en" => format!("{funcion}(&{objeto_rust}{valores})"),
@@ -1577,8 +1622,13 @@ fn metodo_rust(objeto: &Expresion, metodo: &str, argumentos: &[Expresion]) -> St
 
 fn binaria_rust(operador: OperadorBinario, izquierda: &Expresion, derecha: &Expresion) -> String {
     use OperadorBinario as O;
-    let a = expresion_rust(izquierda);
-    let b = expresion_rust(derecha);
+    // Las operaciones con valores compartidos (unir textos, comparar, buscar con `en`) solo
+    // los leen: se prestan en lugar de contarse.
+    let (a, b) = if izquierda.tipo.es_copia() && derecha.tipo.es_copia() {
+        (expresion_rust(izquierda), expresion_rust(derecha))
+    } else {
+        (prestado(izquierda), prestado(derecha))
+    };
     // Después de la revisión de tipos, los dos lados tienen el mismo tipo, salvo en `en`.
     match (operador, &izquierda.tipo) {
         (O::En, _) | (O::NoEn, _) => {
@@ -1597,6 +1647,8 @@ fn binaria_rust(operador: OperadorBinario, izquierda: &Expresion, derecha: &Expr
         (O::Multiplicacion, Tipo::Entero) => format!("culebra_multiplicar({a}, {b})"),
         (O::DivisionEntera, Tipo::Entero) => format!("culebra_dividir_entero({a}, {b})"),
         (O::Residuo, Tipo::Entero) => format!("culebra_residuo({a}, {b})"),
+        (O::Potencia, Tipo::Entero) => format!("culebra_potencia({a}, {b})"),
+        (O::Potencia, _) => format!("culebra_potencia_decimal({a}, {b})"),
         (O::Division, _) => format!("culebra_dividir({a}, {b})"),
         (O::DivisionEntera, _) => format!("culebra_dividir_piso({a}, {b})"),
         (O::Residuo, _) => format!("culebra_residuo_decimal({a}, {b})"),
@@ -1609,9 +1661,20 @@ fn binaria_rust(operador: OperadorBinario, izquierda: &Expresion, derecha: &Expr
     }
 }
 
+/// Una expresión en un lugar donde el código generado solo la lee por referencia: una
+/// variable va sin copiar su `Rc`. Los lugares coinciden con
+/// [`crate::propiedad::prestados`], que evita mover esa variable en la misma sentencia
+/// mientras dura el préstamo.
+fn prestado(expresion: &Expresion) -> String {
+    match &expresion.forma {
+        FormaExpresion::Variable(nombre) | FormaExpresion::Mover(nombre) => variable(nombre),
+        _ => expresion_rust(expresion),
+    }
+}
+
 /// Una expresión de Rust que se puede mostrar con `{}` tal como Culebra muestra ese valor.
 fn mostrable(expresion: &Expresion) -> String {
-    let rust = expresion_rust(expresion);
+    let rust = prestado(expresion);
     match expresion.tipo {
         Tipo::Entero | Tipo::Texto => rust,
         Tipo::Decimal => format!("culebra_decimal_a_texto({rust})"),
@@ -1652,7 +1715,9 @@ mod pruebas {
 
     fn rust(fuente: &str) -> String {
         let programa = sintactico::analizar(&lexico::analizar(fuente).unwrap()).unwrap();
-        generar(&semantico::revisar(&programa).unwrap(), "prueba.clb")
+        let mut revisado = semantico::revisar(&programa).unwrap();
+        crate::propiedad::mover_ultimos_usos(&mut revisado);
+        generar(&revisado, "prueba.clb")
     }
 
     fn en_principal(cuerpo: &str) -> String {
@@ -1738,6 +1803,32 @@ mod pruebas {
     #[test]
     fn comparacion_de_textos() {
         let generado = en_principal("    a = \"x\"\n    si a < \"y\":\n        imprimir(a)\n");
-        assert!(generado.contains("if (&*a.clone() < &*Rc::<str>::from(\"y\")) {"));
+        assert!(generado.contains("if (&*a < &*Rc::<str>::from(\"y\")) {"));
+    }
+
+    #[test]
+    fn la_ultima_lectura_mueve_y_las_de_solo_lectura_prestan() {
+        let generado = en_principal(
+            "    a = [1]\n    b = a\n    imprimir(longitud(b))\n    c = b\n    imprimir(c)\n",
+        );
+        // `a` no se vuelve a leer: se mueve. `b` se presta a longitud y luego se mueve.
+        assert!(generado.contains("let mut b: CulebraLista<i64> = a;"));
+        assert!(generado.contains("culebra_largo(&b)"));
+        assert!(generado.contains("let mut c: CulebraLista<i64> = b;"));
+    }
+
+    #[test]
+    fn dentro_de_un_ciclo_la_lectura_se_cuenta() {
+        let generado = en_principal(
+            "    a = [1]\n    para i en rango(3):\n        b = a\n        imprimir(b)\n",
+        );
+        assert!(generado.contains("let mut b: CulebraLista<i64> = a.clone();"));
+    }
+
+    #[test]
+    fn no_se_mueve_lo_que_se_presta_en_la_misma_sentencia() {
+        let fuente = "función f(t: Texto, u: Texto) -> Texto:\n    regresa t + u\nfunción principal():\n    a = \"x\"\n    imprimir(f(a + \"y\", a))\n";
+        let generado = rust(fuente);
+        assert!(generado.contains(r#"cul_f(culebra_unir(&a, &Rc::<str>::from("y")), a.clone())"#));
     }
 }

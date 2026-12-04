@@ -58,6 +58,7 @@ pub enum Tipo {
     Mas,
     Menos,
     Por,
+    Potencia,
     Entre,
     EntreEntero,
     Residuo,
@@ -289,6 +290,7 @@ fn analizar_linea(
             ('-', Some('>')) => Some((Tipo::Flecha, 2)),
             ('+', Some('=')) => Some((Tipo::MasIgual, 2)),
             ('-', Some('=')) => Some((Tipo::MenosIgual, 2)),
+            ('*', Some('*')) => Some((Tipo::Potencia, 2)),
             ('*', Some('=')) => Some((Tipo::PorIgual, 2)),
             ('/', Some('=')) => Some((Tipo::EntreIgual, 2)),
             ('/', Some('/')) if caracteres.get(i + 2) == Some(&'=') => {

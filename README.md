@@ -37,6 +37,7 @@ Culebra traduce tu programa a Rust y deja que el compilador de Rust lo convierta
 - **Funciones** con parámetros y tipo de regreso: `función suma(a: Entero, b: Entero) -> Entero:`.
 - **Control:** `si`, `sino si`, `sino`, `mientras`, `para i en rango(...)`, `romper` y `continuar`.
 - **Números** como en Python: `1_000`, `2.5`, `1e3`. Un `Decimal` se imprime igual que en Python (`0.1`, `1e+20`, `inf`).
+- **Potencias** con `**`, como en Python: `2 ** 10`, `x ** 0.5`. Un exponente negativo con Enteros es un error (en Python daría un Decimal): escribe `decimal(2) ** -1`.
 - **Operaciones** como en Python: `/` siempre da `Decimal`, `//` redondea hacia abajo y `%` toma el signo del divisor. Un `Entero` se convierte solo a `Decimal` cuando se mezclan.
 - **Textos** con expresiones entre llaves: `"tengo {edad} años"`, y `{{` para una llave literal.
 - **Funciones integradas:** `imprimir`, `texto`, `entero`, `decimal`, `longitud` y `rango`.
@@ -60,7 +61,7 @@ Como en Python, una lista o una estructura se comparte: después de `b = a`, un 
 
 El hito de la fase 2 se cumple: el programa de conteo de palabras del documento de diseño ([`tests/programas/conteo_de_palabras.clb`](tests/programas/conteo_de_palabras.clb)) compila y da el mismo resultado que su versión en Python.
 
-La fase 3 también se cumple: los errores más comunes de principiante tienen un mensaje revisado y probado, y todos los programas de prueba dan la misma salida traducidos a Python. Lo que sigue (fase 4): el análisis de propiedad, para que los valores se muevan o se presten en lugar de contarse.
+La fase 3 también se cumple: los errores más comunes de principiante tienen un mensaje revisado y probado, y todos los programas de prueba dan la misma salida traducidos a Python. La fase 4 (propiedad) empezó: movimientos por último uso y préstamos de lectura.
 
 ## Uso
 
@@ -73,11 +74,26 @@ culebra correr programa.clb                 # compila y ejecuta
 culebra compilar programa.clb -o programa   # crea un ejecutable
 culebra ver-rust programa.clb               # muestra el Rust generado
 culebra traducir --a python programa.clb    # lo traduce a Python
+culebra estadisticas programa.clb           # cuántas lecturas se mueven, se prestan o se cuentan
 ```
 
 `traducir --a python` genera Python legible que imprime exactamente lo mismo que el programa compilado, incluidos los errores al ejecutar: los desbordes de `Entero` se imitan aunque Python no tenga límite para los enteros. Sirve como salida de emergencia, y el compilador lo usa para probarse a sí mismo.
 
 Los archivos de Culebra usan la extensión `.clb`.
+
+## Rendimiento
+
+El mismo programa en Culebra y en Python, con la misma salida, medido con [`bancos/medir.py`](bancos/medir.py):
+
+| Programa | Culebra | Python | Rust a mano | Contra Python |
+|---|---|---|---|---|
+| [spectral-norm](bancos/spectral_norm.clb) (n = 1000) | 0.065 s | 4.41 s | 0.044 s | 68 veces más rápido |
+| [n-body](bancos/nbody.clb) (200,000 pasos) | 0.045 s | 0.64 s | | 14 veces más rápido |
+| [conteo de palabras](tests/programas/conteo_de_palabras.clb) (27 MB) | 0.57 s | 0.73 s | | 1.3 veces más rápido |
+
+En cálculo numérico, Culebra ya cumple la meta del proyecto: al menos 20 veces más rápido que Python y a menos del doble de Rust escrito a mano. Donde abundan los textos y diccionarios, todavía paga el costo de compartir cada valor con `Rc`. Bajar ese costo es el trabajo de la fase 4.
+
+**La métrica del proyecto** es qué parte de las lecturas de valores compartidos (textos, listas, estructuras) todavía copia un `Rc`. El análisis de propiedad mueve el valor en su última lectura y lo presta donde solo se lee. En todos los programas de prueba, **18.3%** de las lecturas se cuentan con `Rc`: de 334 lecturas, 38 se mueven, 235 se prestan y 61 se cuentan. La meta es bajar de 5%. `culebra estadisticas programa.clb` da la cifra para un programa.
 
 ## Errores en español
 
@@ -116,6 +132,7 @@ src/
   generador.rs   representación intermedia → código Rust
   error.rs       formato de los errores
   sugerencias.rs nombres parecidos y equivalencias de Python para las ayudas
+  propiedad.rs   análisis de propiedad: qué lecturas se mueven o se prestan
   python.rs      traducción a Python
   main.rs        la herramienta de línea de comandos
 ```

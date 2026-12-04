@@ -1,0 +1,3 @@
+función principal():
+    imprimir("antes")
+    imprimir(2 ** -1)

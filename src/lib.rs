@@ -8,6 +8,7 @@ pub mod error;
 pub mod generador;
 pub mod ir;
 pub mod lexico;
+pub mod propiedad;
 pub mod python;
 pub mod semantico;
 pub mod sintactico;
@@ -21,8 +22,20 @@ pub fn compilar_a_rust(fuente: &str, archivo: &str) -> Result<String, Error> {
     let fuente = normalizar(fuente);
     let tokens = lexico::analizar(&fuente)?;
     let programa = sintactico::analizar(&tokens)?;
-    let revisado = semantico::revisar(&programa)?;
+    let mut revisado = semantico::revisar(&programa)?;
+    propiedad::mover_ultimos_usos(&mut revisado);
     Ok(generador::generar(&revisado, archivo))
+}
+
+/// Cuántas lecturas de valores compartidos tiene el programa y cuántas se mueven en lugar
+/// de contarse.
+pub fn estadisticas(fuente: &str) -> Result<propiedad::Estadisticas, Error> {
+    let fuente = normalizar(fuente);
+    let tokens = lexico::analizar(&fuente)?;
+    let programa = sintactico::analizar(&tokens)?;
+    let mut revisado = semantico::revisar(&programa)?;
+    propiedad::mover_ultimos_usos(&mut revisado);
+    Ok(propiedad::estadisticas(&revisado))
 }
 
 /// Traduce el código de un archivo `.clb` a Python, con la misma salida que el programa

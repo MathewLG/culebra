@@ -10,6 +10,7 @@ Uso:
   culebra compilar <archivo.clb> [-o <salida>]   crea un ejecutable
   culebra ver-rust <archivo.clb>               muestra el código Rust generado
   culebra traducir --a python <archivo.clb>    traduce el programa a Python
+  culebra estadisticas <archivo.clb>           cuántos valores se mueven y cuántos se cuentan
   culebra --version                            muestra la versión
   culebra ayuda                                muestra esta ayuda
 ";
@@ -35,6 +36,7 @@ fn main() -> ExitCode {
             print!("{python}");
             ExitCode::SUCCESS
         }),
+        ["estadisticas" | "estadísticas", archivo] => estadisticas(archivo),
         ["traducir", ..] => Err(
             "por ahora Culebra solo traduce a Python: culebra traducir --a python <archivo.clb>"
                 .to_string(),
@@ -57,6 +59,38 @@ fn main() -> ExitCode {
         }
         ExitCode::FAILURE
     })
+}
+
+fn estadisticas(archivo: &str) -> Result<ExitCode, String> {
+    let fuente =
+        fs::read_to_string(archivo).map_err(|e| format!("error: no pude leer {archivo}: {e}"))?;
+    let fuente = culebra::normalizar(&fuente);
+    let conteo = culebra::estadisticas(&fuente).map_err(|error| error.mostrar(&fuente, archivo))?;
+    let total = conteo.total();
+    let porcentaje = |n: usize| {
+        if total == 0 {
+            0.0
+        } else {
+            100.0 * n as f64 / total as f64
+        }
+    };
+    println!("Lecturas de valores compartidos: {total}");
+    println!(
+        "  se mueven:           {} ({:.1}%)",
+        conteo.movidas,
+        porcentaje(conteo.movidas)
+    );
+    println!(
+        "  se prestan:          {} ({:.1}%)",
+        conteo.prestadas,
+        porcentaje(conteo.prestadas)
+    );
+    println!(
+        "  se cuentan con Rc:   {} ({:.1}%)",
+        conteo.contadas,
+        porcentaje(conteo.contadas)
+    );
+    Ok(ExitCode::SUCCESS)
 }
 
 fn a_python(archivo: &str) -> Result<String, String> {
