@@ -79,7 +79,10 @@ culebra traducir --a python programa.clb    # lo traduce a Python
 culebra estadisticas programa.clb           # cuántas lecturas se mueven, se prestan o se cuentan
 culebra explicar programa.clb               # qué ciclos se reparten entre núcleos y por qué
 culebra compilar --para python modulo.clb   # un módulo que se importa desde Python
+culebra formatear programa.clb              # lo deja en la forma canónica
 ```
+
+`formatear` usa sangría de 4 espacios, un espacio alrededor de los operadores, `función` con acento y una línea en blanco antes de cada definición. Conserva los comentarios y los saltos de línea dentro de una lista larga. Antes de escribir revisa que el programa siga diciendo exactamente lo mismo; si no, no toca el archivo. `culebra formatear --revisar` solo avisa, para usarlo en integración continua.
 
 `traducir --a python` genera Python legible que imprime exactamente lo mismo que el programa compilado, incluidos los errores al ejecutar: los desbordes de `Entero` se imitan aunque Python no tenga límite para los enteros. Sirve como salida de emergencia, y el compilador lo usa para probarse a sí mismo.
 

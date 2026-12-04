@@ -1039,3 +1039,26 @@ fn programas_al_azar_compilan_y_terminan() {
         );
     }
 }
+
+#[test]
+fn programas_al_azar_se_formatean_sin_cambiar_su_significado() {
+    // formatear revisa por dentro que los tokens no cambien; aquí, además, que formatear
+    // dos veces dé lo mismo.
+    for semilla in comun::semillas("CULEBRA_ALEATORIOS", 10)
+        .into_iter()
+        .chain(1000..1200)
+    {
+        let fuente = Generador::nuevo(semilla).programa();
+        let una = culebra::formateador::formatear(&fuente).unwrap_or_else(|error| {
+            panic!(
+                "semilla {semilla}: {}",
+                error.mostrar(&fuente, "aleatorio.clb")
+            )
+        });
+        let dos = culebra::formateador::formatear(&una).unwrap();
+        assert_eq!(
+            una, dos,
+            "semilla {semilla}: formatear otra vez cambió el programa"
+        );
+    }
+}
