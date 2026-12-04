@@ -30,6 +30,29 @@ pub struct Compilado {
     pub crates: Vec<ir::Crate>,
 }
 
+/// Compila un archivo como extensión de Python: el Rust usa PyO3, y los avisos dicen qué
+/// funciones no se exportan porque sus tipos no cruzan la frontera.
+pub fn compilar_para_python(
+    fuente: &str,
+    archivo: &str,
+    modulo: &str,
+) -> Result<(Compilado, Vec<String>), Error> {
+    let fuente = normalizar(fuente);
+    let tokens = lexico::analizar(&fuente)?;
+    let programa = sintactico::analizar(&tokens)?;
+    let mut revisado = semantico::revisar_modulo(&programa)?;
+    propiedad::prestar_parametros(&mut revisado);
+    propiedad::mover_ultimos_usos(&mut revisado);
+    let (rust, avisos) = generador::generar_modulo(&revisado, archivo, modulo);
+    Ok((
+        Compilado {
+            rust,
+            crates: revisado.crates.clone(),
+        },
+        avisos,
+    ))
+}
+
 pub fn compilar(fuente: &str, archivo: &str) -> Result<Compilado, Error> {
     let fuente = normalizar(fuente);
     let tokens = lexico::analizar(&fuente)?;

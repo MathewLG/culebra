@@ -1,0 +1,46 @@
+# Un módulo que se importa desde Python (ver usar_rapido.py).
+
+estructura Punto:
+    este: Decimal
+    norte: Decimal
+
+función suma_cuadrados(numeros: Lista[Decimal]) -> Decimal:
+    total = 0.0
+    para n en numeros:
+        total += n * n
+    regresa total
+
+función contar_palabras(texto: Texto) -> Diccionario[Texto, Entero]:
+    conteos = Diccionario[Texto, Entero]()
+    para palabra en texto.minúsculas().separar():
+        conteos[palabra] = conteos.obtener(palabra, 0) + 1
+    regresa conteos
+
+función primos_hasta(n: Entero) -> Lista[Entero]:
+    primos = Lista[Entero]()
+    para candidato en rango(2, n + 1):
+        es_primo = verdadero
+        para p en primos:
+            si p * p > candidato:
+                romper
+            si candidato % p == 0:
+                es_primo = falso
+                romper
+        si es_primo:
+            primos.agregar(candidato)
+    regresa primos
+
+función dividir(a: Entero, b: Entero) -> Entero:
+    regresa a // b
+
+función buscar(lista: Lista[Texto], buscado: Texto) -> Opción[Entero]:
+    para i en rango(longitud(lista)):
+        si lista[i] == buscado:
+            regresa algo(i)
+    regresa nada
+
+función saludar(nombre: Texto, veces: Entero) -> Texto:
+    regresa "¡hola, {nombre}! " + texto(veces)
+
+función origen() -> Punto:
+    regresa Punto(0, 0)

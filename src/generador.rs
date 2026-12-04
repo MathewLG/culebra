@@ -784,7 +784,262 @@ const PRINCIPAL: &str = r#"fn main() {
 }
 "#;
 
+/// Lo que convierte valores entre Culebra y Python en una extensión hecha con PyO3. Las
+/// listas y diccionarios se copian al cruzar: Python no ve los cambios que la función les haga.
+const PYTHON: &str = r#"
+use pyo3::prelude::*;
+use pyo3::types::{PyDict, PyList};
+
+trait CulebraAPython {
+    fn a_python(&self, py: Python<'_>) -> PyObject;
+}
+
+impl CulebraAPython for i64 {
+    fn a_python(&self, py: Python<'_>) -> PyObject {
+        self.into_py(py)
+    }
+}
+
+impl CulebraAPython for f64 {
+    fn a_python(&self, py: Python<'_>) -> PyObject {
+        self.into_py(py)
+    }
+}
+
+impl CulebraAPython for bool {
+    fn a_python(&self, py: Python<'_>) -> PyObject {
+        self.into_py(py)
+    }
+}
+
+impl CulebraAPython for () {
+    fn a_python(&self, py: Python<'_>) -> PyObject {
+        py.None()
+    }
+}
+
+impl CulebraAPython for Rc<str> {
+    fn a_python(&self, py: Python<'_>) -> PyObject {
+        (&**self).into_py(py)
+    }
+}
+
+impl<T: CulebraAPython> CulebraAPython for Option<T> {
+    fn a_python(&self, py: Python<'_>) -> PyObject {
+        match self {
+            Some(valor) => valor.a_python(py),
+            None => py.None(),
+        }
+    }
+}
+
+impl<T: CulebraAPython> CulebraAPython for CulebraLista<T> {
+    fn a_python(&self, py: Python<'_>) -> PyObject {
+        let elementos: Vec<PyObject> = self.borrow().iter().map(|e| e.a_python(py)).collect();
+        PyList::new_bound(py, elementos).into_py(py)
+    }
+}
+
+impl<K: CulebraAPython, V: CulebraAPython> CulebraAPython for CulebraDiccionario<K, V> {
+    fn a_python(&self, py: Python<'_>) -> PyObject {
+        let diccionario = PyDict::new_bound(py);
+        for (clave, valor) in self.borrow().pares.iter() {
+            let _ = diccionario.set_item(clave.a_python(py), valor.a_python(py));
+        }
+        diccionario.into_py(py)
+    }
+}
+
+trait CulebraDePython: Sized {
+    fn de_python(objeto: &Bound<'_, PyAny>) -> Option<Self>;
+}
+
+impl CulebraDePython for i64 {
+    fn de_python(objeto: &Bound<'_, PyAny>) -> Option<Self> {
+        objeto.extract::<i64>().ok()
+    }
+}
+
+impl CulebraDePython for f64 {
+    fn de_python(objeto: &Bound<'_, PyAny>) -> Option<Self> {
+        objeto.extract::<f64>().ok()
+    }
+}
+
+impl CulebraDePython for bool {
+    fn de_python(objeto: &Bound<'_, PyAny>) -> Option<Self> {
+        objeto.extract::<bool>().ok()
+    }
+}
+
+impl CulebraDePython for Rc<str> {
+    fn de_python(objeto: &Bound<'_, PyAny>) -> Option<Self> {
+        objeto.extract::<String>().ok().map(|texto| Rc::from(texto.as_str()))
+    }
+}
+
+impl<T: CulebraDePython> CulebraDePython for Option<T> {
+    fn de_python(objeto: &Bound<'_, PyAny>) -> Option<Self> {
+        if objeto.is_none() {
+            Some(None)
+        } else {
+            T::de_python(objeto).map(Some)
+        }
+    }
+}
+
+impl<T: CulebraDePython> CulebraDePython for CulebraLista<T> {
+    fn de_python(objeto: &Bound<'_, PyAny>) -> Option<Self> {
+        let lista = objeto.downcast::<PyList>().ok()?;
+        let mut elementos = Vec::with_capacity(lista.len());
+        for elemento in lista.iter() {
+            elementos.push(T::de_python(&elemento)?);
+        }
+        Some(culebra_lista(elementos))
+    }
+}
+
+impl<K: CulebraDePython + Eq + Hash + Clone, V: CulebraDePython> CulebraDePython
+    for CulebraDiccionario<K, V>
+{
+    fn de_python(objeto: &Bound<'_, PyAny>) -> Option<Self> {
+        let diccionario = objeto.downcast::<PyDict>().ok()?;
+        let mut pares = Vec::with_capacity(diccionario.len());
+        for (clave, valor) in diccionario.iter() {
+            pares.push((K::de_python(&clave)?, V::de_python(&valor)?));
+        }
+        Some(culebra_diccionario(pares))
+    }
+}
+
+fn culebra_tipo_equivocado(
+    funcion: &str,
+    parametro: &str,
+    tipo: &str,
+    valor: &Bound<'_, PyAny>,
+) -> PyErr {
+    let recibido = valor
+        .get_type()
+        .name()
+        .map(|nombre| nombre.to_string())
+        .unwrap_or_default();
+    pyo3::exceptions::PyTypeError::new_err(format!(
+        "{funcion}: el parámetro '{parametro}' debe ser {tipo} y recibió un {recibido}"
+    ))
+}
+
+/// Corre una función de Culebra: un error al ejecutar se vuelve un RuntimeError con el
+/// mismo mensaje en español.
+fn culebra_llamar<T>(funcion: impl FnOnce() -> T) -> PyResult<T> {
+    let antes = CULEBRA_EN_HILO.with(|c| c.replace(true));
+    let resultado = std::panic::catch_unwind(std::panic::AssertUnwindSafe(funcion));
+    CULEBRA_EN_HILO.with(|c| c.set(antes));
+    resultado.map_err(|error| {
+        pyo3::exceptions::PyRuntimeError::new_err(culebra_mensaje_de(&*error))
+    })
+}
+"#;
+
 pub fn generar(programa: &Programa, archivo: &str) -> String {
+    let mut rust = generar_sin_principal(programa, archivo);
+    rust.push('\n');
+    rust.push_str(PRINCIPAL);
+    rust
+}
+
+/// Si una función se puede llamar desde Python: sus tipos tienen equivalente directo.
+pub fn exportable(tipo: &Tipo) -> bool {
+    match tipo {
+        Tipo::Entero | Tipo::Decimal | Tipo::Texto | Tipo::Booleano => true,
+        Tipo::Lista(elemento) | Tipo::Opcion(elemento) => exportable(elemento),
+        Tipo::Diccionario(clave, valor) => {
+            matches!(**clave, Tipo::Entero | Tipo::Texto | Tipo::Booleano) && exportable(valor)
+        }
+        _ => false,
+    }
+}
+
+/// El código de una extensión de Python hecha con PyO3: el programa, más una función de
+/// Python por cada función de Culebra cuyos tipos cruzan la frontera. Regresa también los
+/// avisos de las funciones que se quedaron fuera.
+pub fn generar_modulo(programa: &Programa, archivo: &str, modulo: &str) -> (String, Vec<String>) {
+    let mut rust = generar_sin_principal(programa, archivo);
+    rust.push_str(PYTHON);
+    let mut avisos = Vec::new();
+    let mut exportadas = Vec::new();
+    for funcion in &programa.funciones {
+        if funcion.nombre == "principal" {
+            continue;
+        }
+        let fuera = funcion
+            .parametros
+            .iter()
+            .map(|(_, tipo)| tipo)
+            .chain((funcion.retorno != Tipo::Nada).then_some(&funcion.retorno))
+            .find(|tipo| !exportable(tipo));
+        if let Some(tipo) = fuera {
+            avisos.push(format!(
+                "la función '{}' no se exporta a Python porque usa {}",
+                funcion.nombre,
+                tipo.nombre()
+            ));
+            continue;
+        }
+        let parametros: Vec<String> = funcion
+            .parametros
+            .iter()
+            .map(|(nombre, _)| format!("{}: &Bound<'_, PyAny>", variable(nombre)))
+            .collect();
+        let _ = writeln!(
+            rust,
+            "\n#[pyfunction]\n#[pyo3(name = \"{}\")]\nfn culebra_py_{}(py: Python<'_>{}{}) -> PyResult<PyObject> {{",
+            funcion.nombre,
+            funcion.nombre,
+            if parametros.is_empty() { "" } else { ", " },
+            parametros.join(", ")
+        );
+        let mut argumentos = Vec::new();
+        for ((nombre, tipo), prestado) in funcion.parametros.iter().zip(&funcion.prestados) {
+            let nombre = variable(nombre);
+            let _ = writeln!(
+                rust,
+                "    let {nombre}: {} = CulebraDePython::de_python({nombre}).ok_or_else(|| culebra_tipo_equivocado(\"{}\", \"{nombre}\", \"{}\", {nombre}))?;",
+                tipo_rust(tipo),
+                funcion.nombre,
+                tipo.nombre()
+            );
+            argumentos.push(if *prestado {
+                format!("&{nombre}")
+            } else {
+                nombre
+            });
+        }
+        let _ = writeln!(
+            rust,
+            "    culebra_llamar(|| cul_{}({})).map(|valor| valor.a_python(py))\n}}",
+            funcion.nombre,
+            argumentos.join(", ")
+        );
+        exportadas.push(funcion.nombre.clone());
+    }
+    let _ = writeln!(
+        rust,
+        "\n#[pymodule]\n#[pyo3(name = \"{modulo}\")]\nfn culebra_modulo(m: &Bound<'_, PyModule>) -> PyResult<()> {{"
+    );
+    rust.push_str(
+        "    // Un error de Culebra se vuelve una excepción de Python; el mensaje no se imprime.\n    let anterior = std::panic::take_hook();\n    std::panic::set_hook(Box::new(move |informacion| {\n        if !CULEBRA_EN_HILO.with(|c| c.get()) {\n            anterior(informacion);\n        }\n    }));\n",
+    );
+    for nombre in &exportadas {
+        let _ = writeln!(
+            rust,
+            "    m.add_function(wrap_pyfunction!(culebra_py_{nombre}, m)?)?;"
+        );
+    }
+    rust.push_str("    Ok(())\n}\n");
+    (rust, avisos)
+}
+
+fn generar_sin_principal(programa: &Programa, archivo: &str) -> String {
     let mut generador = Generador {
         rust: String::new(),
         archivo: archivo.to_string(),
@@ -815,8 +1070,6 @@ pub fn generar(programa: &Programa, archivo: &str) -> String {
         generador.rust.push('\n');
         generador.funcion(funcion);
     }
-    generador.rust.push('\n');
-    generador.rust.push_str(PRINCIPAL);
     generador.rust
 }
 
@@ -2034,6 +2287,26 @@ mod pruebas {
 
     fn en_principal(cuerpo: &str) -> String {
         rust(&format!("función principal():\n{cuerpo}"))
+    }
+
+    #[test]
+    fn un_modulo_exporta_solo_las_funciones_con_tipos_de_python() {
+        let fuente = "estructura Punto:\n    este: Decimal\n\nfunción doble(numeros: Lista[Entero]) -> Lista[Entero]:\n    regresa [n * 2 para n en numeros]\n\nfunción largo(t: Texto) -> Entero:\n    regresa longitud(t)\n\nfunción origen() -> Punto:\n    regresa Punto(0)\n";
+        let programa = sintactico::analizar(&lexico::analizar(fuente).unwrap()).unwrap();
+        let mut revisado = semantico::revisar_modulo(&programa).unwrap();
+        crate::propiedad::prestar_parametros(&mut revisado);
+        crate::propiedad::mover_ultimos_usos(&mut revisado);
+        let (generado, avisos) = generar_modulo(&revisado, "prueba.clb", "prueba");
+        assert!(generado.contains("#[pyo3(name = \"doble\")]"));
+        // Un parámetro que la función solo lee se le pasa prestado.
+        assert!(generado.contains("culebra_llamar(|| cul_largo(&t))"));
+        assert!(generado.contains("#[pyo3(name = \"prueba\")]\nfn culebra_modulo"));
+        assert!(!generado.contains("culebra_py_origen"));
+        assert!(!generado.contains("fn main()"));
+        assert_eq!(
+            avisos,
+            ["la función 'origen' no se exporta a Python porque usa Punto"]
+        );
     }
 
     #[test]
