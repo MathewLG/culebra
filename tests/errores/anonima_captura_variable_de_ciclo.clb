@@ -1,0 +1,4 @@
+función principal():
+    para i en rango(3):
+        f: Función[Entero] = () => i
+        imprimir(f())

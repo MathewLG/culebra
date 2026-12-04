@@ -1,5 +1,6 @@
-error: una función anónima solo se puede usar en ordenar(por = ...)
+error: no sé de qué tipo son los parámetros de esta función anónima
  --> tests/errores/funcion_anonima_suelta.clb:2:13
   |
 2 |     doble = x => x * 2
   |             ^
+  = ayuda: úsala donde se espera una Función, como un argumento, o escribe el tipo: f: Función[Entero, Entero] = x => x * 2

@@ -1,0 +1,37 @@
+# Funciones como valores: con nombre, anónimas, guardadas y regresadas.
+
+función doble(x: Entero) -> Entero:
+    regresa x * 2
+
+función aplicar(f: Función[Entero, Entero], x: Entero) -> Entero:
+    regresa f(x)
+
+función componer(f: Función[Entero, Entero], g: Función[Entero, Entero]) -> Función[Entero, Entero]:
+    regresa x => g(f(x))
+
+función sumador(n: Entero) -> Función[Entero, Entero]:
+    regresa x => x + n
+
+función mapear(lista: Lista[Entero], f: Función[Entero, Entero]) -> Lista[Entero]:
+    regresa [f(x) para x en lista]
+
+función saludar(nombre: Texto):
+    imprimir("hola {nombre}")
+
+función principal():
+    imprimir(aplicar(doble, 5), aplicar(x => x - 1, 5))
+    cuadruple = componer(doble, doble)
+    imprimir(cuadruple(3))
+    mas3 = sumador(3)
+    imprimir(mapear([1, 2, 3], mas3), mapear([1, 2], sumador(10)))
+    lista = [4, 5]
+    contar: Función[Entero] = () => longitud(lista)
+    lista.agregar(6)
+    imprimir(contar())
+    operaciones: Lista[Función[Entero, Entero, Entero]] = [(a, b) => a + b, (a, b) => a * b]
+    para op en operaciones:
+        imprimir(op(6, 7))
+    decir: Función[Texto, Nada] = saludar
+    decir("Ana")
+    mitad: Función[Entero, Decimal] = x => x / 2
+    imprimir(mitad(5))

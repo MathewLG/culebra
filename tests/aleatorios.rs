@@ -86,6 +86,9 @@ función mitad(n: Entero) -> Resultado[Entero, Texto]:
 función cuarto(n: Entero) -> Resultado[Entero, Texto]:
     m = mitad(n)?
     regresa mitad(m)
+
+función aplicar(f: Función[Entero, Entero], x: Entero) -> Entero:
+    regresa f(x)
 ";
 
 impl Tipo {
@@ -171,6 +174,8 @@ struct Generador {
     extremos: bool,
     /// Las constantes del nivel superior: `K1 = 3 * 2`.
     constantes: Vec<(String, Tipo)>,
+    /// Dentro de una función anónima no se crea otra: Culebra no las anida.
+    en_anonima: bool,
 }
 
 impl Generador {
@@ -189,6 +194,7 @@ impl Generador {
             retorno: None,
             llamadas_en_ciclos: false,
             constantes: Vec::new(),
+            en_anonima: false,
         }
     }
 
@@ -717,6 +723,44 @@ impl Generador {
                 let indice = *self.azar.elegir(&candidatas);
                 return self.llamada(indice, p);
             }
+        }
+        if tipo == Tipo::Entero
+            && self.azar.probabilidad(4)
+            && !(self.en_anonima
+                && self
+                    .funciones
+                    .iter()
+                    .all(|f| f.parametros != [Tipo::Entero] || f.retorno != Some(Tipo::Entero)))
+        {
+            let argumento = self.expresion(Tipo::Entero, p);
+            // Una función con nombre que recibe y regresa un Entero, o una anónima cuyo
+            // cuerpo solo ve su parámetro (así nunca captura una variable que cambie).
+            let candidatas: Vec<String> = self
+                .funciones
+                .iter()
+                .filter(|f| f.parametros == [Tipo::Entero] && f.retorno == Some(Tipo::Entero))
+                .map(|f| f.nombre.clone())
+                .collect();
+            let funcion =
+                if !candidatas.is_empty() && (self.en_anonima || self.azar.probabilidad(40)) {
+                    self.azar.elegir(&candidatas).clone()
+                } else {
+                    let parametro = self.nombre_comun("x");
+                    let afuera = std::mem::replace(
+                        &mut self.ambitos,
+                        vec![vec![Variable {
+                            nombre: parametro.clone(),
+                            tipo: Tipo::Entero,
+                            fija: true,
+                        }]],
+                    );
+                    self.en_anonima = true;
+                    let cuerpo = self.expresion(Tipo::Entero, p);
+                    self.en_anonima = false;
+                    self.ambitos = afuera;
+                    format!("{parametro} => {cuerpo}")
+                };
+            return format!("aplicar({funcion}, {argumento})");
         }
         if matches!(tipo, Tipo::Entero | Tipo::Texto) && self.azar.probabilidad(5) {
             let indice = if tipo == Tipo::Entero { "0" } else { "-1" };

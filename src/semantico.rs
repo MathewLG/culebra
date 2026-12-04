@@ -297,6 +297,8 @@ fn revisar_con(programa: &ast::Programa, exige_principal: bool) -> Result<ir::Pr
             cerradas: HashMap::new(),
             ciclos: 0,
             usa_probar: false,
+            capturables: HashSet::new(),
+            anonima: None,
         };
         let valor = revisor.valor(&constante.valor)?;
         if !matches!(
@@ -328,6 +330,8 @@ fn revisar_con(programa: &ast::Programa, exige_principal: bool) -> Result<ir::Pr
             cerradas: HashMap::new(),
             ciclos: 0,
             usa_probar: false,
+            capturables: capturables(funcion),
+            anonima: None,
         };
         if let Some(parametro) = funcion
             .parametros
@@ -470,10 +474,20 @@ fn campos_tipados(campos: &[ast::Parametro], definiciones: &Definiciones) -> Res
                 campo.posicion,
             ));
         }
-        tipados.push((
-            campo.nombre.clone(),
-            tipo_escrito(&campo.tipo, definiciones)?,
-        ));
+        let tipo = tipo_escrito(&campo.tipo, definiciones)?;
+        // Las estructuras se comparan y se muestran, y una función no se puede ni lo uno ni
+        // lo otro.
+        if contiene_funcion(&tipo) {
+            return Err(Error::nuevo(
+                format!(
+                    "el campo '{}' no puede ser una Función todavía",
+                    campo.nombre
+                ),
+                campo.tipo.posicion,
+            )
+            .con_ayuda("pasa la función como parámetro a quien la necesite"));
+        }
+        tipados.push((campo.nombre.clone(), tipo));
     }
     Ok(tipados)
 }
@@ -503,6 +517,24 @@ struct Revisor<'a> {
     cerradas: HashMap<String, Tipo>,
     ciclos: usize,
     usa_probar: bool,
+    /// Las variables que una función anónima puede capturar: las que nunca cambian (ver
+    /// `capturables`).
+    capturables: HashSet<String>,
+    /// La función anónima que se está revisando, si hay una.
+    anonima: Option<EnAnonima>,
+}
+
+/// Una función anónima a medio revisar.
+struct EnAnonima {
+    /// El ámbito donde están sus parámetros; los de más afuera son capturas.
+    ambito: usize,
+    /// Cada variable capturada: su nombre dentro de la función y el valor que se copia.
+    capturas: Vec<(String, ir::Expresion)>,
+}
+
+/// El nombre de un parámetro o de una captura dentro de una función anónima.
+fn nombre_en_anonima(nombre: &str) -> String {
+    format!("{nombre}·f")
 }
 
 impl Revisor<'_> {
@@ -1497,7 +1529,9 @@ impl Revisor<'_> {
                     .map(|parte| match parte {
                         ast::ParteTexto::Literal(texto) => Ok(Parte::Literal(texto.clone())),
                         ast::ParteTexto::Expresion(dentro) => {
-                            self.valor(dentro).map(Parte::Expresion)
+                            let valor = self.valor(dentro)?;
+                            mostrable(&valor, dentro.posicion())?;
+                            Ok(Parte::Expresion(valor))
                         }
                         ast::ParteTexto::Formateada(dentro, formato, lugar) => {
                             let valor = self.valor(dentro)?;
@@ -1521,10 +1555,34 @@ impl Revisor<'_> {
                 (Tipo::Texto, FormaExpresion::Texto(partes))
             }
             ast::Expresion::Variable { nombre, posicion } => match self.buscar(nombre) {
-                Some(tipo) => (tipo, FormaExpresion::Variable(nombre.clone())),
+                Some(tipo) => return self.leer_variable(nombre, tipo, *posicion),
                 None => match self.constantes.get(nombre) {
                     Some((valor, _)) => return Ok(valor.clone()),
-                    None => return Err(self.variable_desconocida(nombre, *posicion)),
+                    None => match self.firmas.get(nombre) {
+                        Some(firma) if !nombre.contains(ast::SEPARADOR_DE_METODO) => {
+                            if nombre.starts_with('_')
+                                && firma.posicion.linea / LINEAS_POR_ARCHIVO
+                                    != posicion.linea / LINEAS_POR_ARCHIVO
+                            {
+                                return Err(Error::nuevo(
+                                    format!("'{nombre}' es privada de su módulo"),
+                                    *posicion,
+                                ));
+                            }
+                            let tipo = Tipo::Funcion(
+                                firma.parametros.iter().map(|(_, t)| t.clone()).collect(),
+                                Box::new(firma.retorno.clone()),
+                            );
+                            (
+                                tipo,
+                                FormaExpresion::FuncionNombrada {
+                                    nombre: nombre.clone(),
+                                    referencias: vec![false; firma.parametros.len()],
+                                },
+                            )
+                        }
+                        _ => return Err(self.variable_desconocida(nombre, *posicion)),
+                    },
                 },
             },
             ast::Expresion::Llamada {
@@ -1691,12 +1749,11 @@ impl Revisor<'_> {
             } => {
                 return self.comprension(elemento, variables, coleccion, condicion.as_deref());
             }
-            ast::Expresion::Funcion { posicion, .. } => {
-                return Err(Error::nuevo(
-                    "una función anónima solo se puede usar en ordenar(por = ...)",
-                    *posicion,
-                ));
-            }
+            ast::Expresion::Funcion {
+                parametros,
+                cuerpo,
+                posicion,
+            } => return self.anonima(parametros, cuerpo, esperado, *posicion),
             ast::Expresion::Nada { posicion } => match esperado {
                 Some(tipo @ Tipo::Opcion(_)) => (tipo.clone(), FormaExpresion::Nada),
                 _ => {
@@ -1707,6 +1764,15 @@ impl Revisor<'_> {
                 }
             },
             ast::Expresion::Probar { valor, posicion } => {
+                if self.anonima.is_some() {
+                    return Err(Error::nuevo(
+                        "? no se puede usar dentro de una función anónima",
+                        *posicion,
+                    )
+                    .con_ayuda(
+                        "? regresa de la función que lo contiene; usa coincidir o valor_o",
+                    ));
+                }
                 let valor = self.valor(valor)?;
                 let tipo = match (&valor.tipo, &self.retorno) {
                     (Tipo::Resultado(dato, error), Tipo::Resultado(_, error_funcion))
@@ -1900,6 +1966,194 @@ impl Revisor<'_> {
         }
     }
 
+    /// La lectura de una variable. Dentro de una función anónima, una variable de afuera se
+    /// captura: se copia al crear la función, así que solo vale si nunca cambia.
+    fn leer_variable(
+        &mut self,
+        nombre: &str,
+        tipo: Tipo,
+        posicion: Posicion,
+    ) -> Result<ir::Expresion, Error> {
+        let variable = |nombre: String| ir::Expresion {
+            tipo: tipo.clone(),
+            forma: FormaExpresion::Variable(nombre),
+        };
+        let Some(anonima) = &self.anonima else {
+            return Ok(variable(nombre.to_string()));
+        };
+        let nivel = self
+            .ambitos
+            .iter()
+            .rposition(|ambito| ambito.contains_key(nombre))
+            .unwrap_or(0);
+        if nivel > anonima.ambito {
+            return Ok(variable(nombre.to_string()));
+        }
+        let interno = nombre_en_anonima(nombre);
+        if nivel == anonima.ambito {
+            return Ok(variable(interno));
+        }
+        if !self.capturables.contains(nombre) {
+            return Err(Error::nuevo(
+                format!("la función anónima no puede usar '{nombre}' porque esa variable cambia"),
+                posicion,
+            )
+            .con_ayuda(
+                "una función anónima copia las variables que usa al crearse; usa solo variables que se asignan una vez, fuera de ciclos y condiciones, o parámetros que no se reasignan",
+            ));
+        }
+        let anonima = self.anonima.as_mut().expect("hay una función anónima");
+        if !anonima.capturas.iter().any(|(n, _)| *n == interno) {
+            anonima
+                .capturas
+                .push((interno.clone(), variable(nombre.to_string())));
+        }
+        Ok(variable(interno))
+    }
+
+    /// `(a, b) => a + b`. Los tipos de los parámetros salen del lugar donde se usa.
+    fn anonima(
+        &mut self,
+        parametros: &[String],
+        cuerpo: &ast::Expresion,
+        esperado: Option<&Tipo>,
+        posicion: Posicion,
+    ) -> Result<ir::Expresion, Error> {
+        if self.anonima.is_some() {
+            return Err(
+                Error::nuevo("una función anónima no puede tener otra adentro", posicion)
+                    .con_ayuda("define la de adentro como una función con nombre"),
+            );
+        }
+        let Some(Tipo::Funcion(tipos, retorno)) = esperado else {
+            return Err(Error::nuevo(
+                "no sé de qué tipo son los parámetros de esta función anónima",
+                posicion,
+            )
+            .con_ayuda("úsala donde se espera una Función, como un argumento, o escribe el tipo: f: Función[Entero, Entero] = x => x * 2"));
+        };
+        if tipos.len() != parametros.len() {
+            return Err(Error::nuevo(
+                format!(
+                    "aquí se espera una {} y la función anónima recibe {} parámetro{}",
+                    esperado.map(Tipo::nombre).unwrap_or_default(),
+                    parametros.len(),
+                    if parametros.len() == 1 { "" } else { "s" }
+                ),
+                posicion,
+            ));
+        }
+        for (i, parametro) in parametros.iter().enumerate() {
+            if parametros[..i].contains(parametro) {
+                return Err(Error::nuevo(
+                    format!("el parámetro '{parametro}' está repetido"),
+                    posicion,
+                ));
+            }
+        }
+        let ambito = self.ambitos.len();
+        self.ambitos.push(
+            parametros
+                .iter()
+                .cloned()
+                .zip(tipos.iter().cloned())
+                .collect(),
+        );
+        self.anonima = Some(EnAnonima {
+            ambito,
+            capturas: Vec::new(),
+        });
+        let resultado = if **retorno == Tipo::Nada {
+            self.expresion(cuerpo)
+        } else {
+            self.valor_con(cuerpo, Some(retorno))
+        };
+        self.ambitos.pop();
+        let capturas = self.anonima.take().map(|a| a.capturas).unwrap_or_default();
+        let cuerpo_ir = resultado?;
+        let cuerpo_ir = convertir(cuerpo_ir, retorno).map_err(|valor| {
+            Error::nuevo(
+                format!(
+                    "la función anónima debe regresar un {} y regresa un {}",
+                    retorno.nombre(),
+                    valor.tipo.nombre()
+                ),
+                cuerpo.posicion(),
+            )
+        })?;
+        Ok(ir::Expresion {
+            tipo: Tipo::Funcion(tipos.clone(), retorno.clone()),
+            forma: FormaExpresion::Anonima {
+                parametros: parametros
+                    .iter()
+                    .map(|p| nombre_en_anonima(p))
+                    .zip(tipos.iter().cloned())
+                    .collect(),
+                capturas,
+                cuerpo: Box::new(cuerpo_ir),
+            },
+        })
+    }
+
+    /// `f(3)` cuando `f` es una variable que guarda una función.
+    fn llamar_valor(
+        &mut self,
+        nombre: &str,
+        tipo: Tipo,
+        argumentos: &[ast::Argumento],
+        posicion: Posicion,
+    ) -> Result<ir::Expresion, Error> {
+        let Tipo::Funcion(parametros, retorno) = &tipo else {
+            return Err(Error::nuevo(
+                format!("'{nombre}' es una variable, no una función"),
+                posicion,
+            )
+            .con_ayuda(format!(
+                "para usar su valor escribe {nombre}, sin paréntesis"
+            )));
+        };
+        if let Some(argumento) = argumentos.iter().find(|a| a.nombre.is_some()) {
+            return Err(Error::nuevo(
+                "una función guardada en una variable no recibe argumentos con nombre",
+                argumento.posicion,
+            ));
+        }
+        if parametros.len() != argumentos.len() {
+            return Err(Error::nuevo(
+                format!(
+                    "'{nombre}' recibe {} argumento{} y le diste {}",
+                    parametros.len(),
+                    if parametros.len() == 1 { "" } else { "s" },
+                    argumentos.len()
+                ),
+                posicion,
+            ));
+        }
+        let funcion = self.leer_variable(nombre, tipo.clone(), posicion)?;
+        let mut valores = Vec::new();
+        for (argumento, esperado) in argumentos.iter().zip(parametros) {
+            let valor = self.valor_con(&argumento.valor, Some(esperado))?;
+            let valor = convertir(valor, esperado).map_err(|valor| {
+                Error::nuevo(
+                    format!(
+                        "'{nombre}' espera un {} y le diste un {}",
+                        esperado.nombre(),
+                        valor.tipo.nombre()
+                    ),
+                    argumento.valor.posicion(),
+                )
+            })?;
+            valores.push(valor);
+        }
+        Ok(ir::Expresion {
+            tipo: (**retorno).clone(),
+            forma: FormaExpresion::LlamarValor {
+                funcion: Box::new(funcion),
+                argumentos: valores,
+            },
+        })
+    }
+
     /// `p.distancia(q)` llama a `Punto·distancia(p, q)`. El objeto se evalúa primero, como
     /// en Python.
     fn llamar_metodo(
@@ -1948,6 +2202,9 @@ impl Revisor<'_> {
         posicion: Posicion,
         esperado: Option<&Tipo>,
     ) -> Result<ir::Expresion, Error> {
+        if let Some(tipo) = self.buscar(nombre) {
+            return self.llamar_valor(nombre, tipo, argumentos, posicion);
+        }
         if matches!(nombre, "algo" | "ok" | "error") {
             return self.envolver(nombre, argumentos, posicion, esperado);
         }
@@ -2048,11 +2305,17 @@ impl Revisor<'_> {
         };
 
         let (tipo, forma) = match nombre {
-            "imprimir" => (Tipo::Nada, FormaExpresion::Imprimir(valores)),
-            "texto" => (
-                Tipo::Texto,
-                FormaExpresion::ATexto(Box::new(un_argumento(valores)?)),
-            ),
+            "imprimir" => {
+                for valor in &valores {
+                    mostrable(valor, posicion)?;
+                }
+                (Tipo::Nada, FormaExpresion::Imprimir(valores))
+            }
+            "texto" => {
+                let valor = un_argumento(valores)?;
+                mostrable(&valor, posicion)?;
+                (Tipo::Texto, FormaExpresion::ATexto(Box::new(valor)))
+            }
             "entero" => {
                 let valor = un_argumento(valores)?;
                 match valor.tipo {
@@ -2645,11 +2908,18 @@ impl Revisor<'_> {
             match argumento.nombre.as_deref() {
                 Some("por") => {
                     let ast::Expresion::Funcion {
-                        parametro, cuerpo, ..
+                        parametros, cuerpo, ..
                     } = &argumento.valor
                     else {
                         return Err(Error::nuevo(
                             "por recibe una función anónima",
+                            argumento.valor.posicion(),
+                        )
+                        .con_ayuda("por ejemplo: ordenar(por = p => p.edad)"));
+                    };
+                    let [parametro] = parametros.as_slice() else {
+                        return Err(Error::nuevo(
+                            "la función de por recibe un solo parámetro: cada elemento",
                             argumento.valor.posicion(),
                         )
                         .con_ayuda("por ejemplo: ordenar(por = p => p.edad)"));
@@ -3230,7 +3500,8 @@ fn valor_inicial(tipo: &Tipo) -> Option<String> {
         | Tipo::Estructura(_)
         | Tipo::Enumeracion(_)
         | Tipo::Resultado(..)
-        | Tipo::Tupla(_) => {
+        | Tipo::Tupla(_)
+        | Tipo::Funcion(..) => {
             return None;
         }
     })
@@ -3286,6 +3557,115 @@ fn sin_nombres<'a>(
 }
 
 /// Los métodos integrados aceptan su nombre con o sin acentos: `minúsculas` o `minusculas`.
+fn contiene_funcion(tipo: &Tipo) -> bool {
+    match tipo {
+        Tipo::Funcion(..) => true,
+        Tipo::Lista(t) | Tipo::Opcion(t) => contiene_funcion(t),
+        Tipo::Resultado(a, b) | Tipo::Diccionario(a, b) => {
+            contiene_funcion(a) || contiene_funcion(b)
+        }
+        Tipo::Tupla(elementos) => elementos.iter().any(contiene_funcion),
+        _ => false,
+    }
+}
+
+/// Una función no se puede mostrar: no tiene una forma de texto que Rust y Python compartan.
+fn mostrable(valor: &ir::Expresion, posicion: Posicion) -> Result<(), Error> {
+    if contiene_funcion(&valor.tipo) {
+        return Err(Error::nuevo(
+            format!(
+                "un valor de tipo {} no se puede mostrar",
+                valor.tipo.nombre()
+            ),
+            posicion,
+        )
+        .con_ayuda("una función no tiene texto; muestra lo que regresa al llamarla"));
+    }
+    Ok(())
+}
+
+/// Las variables de una función que una función anónima puede capturar: los parámetros que
+/// nunca se reasignan y las variables que se asignan una sola vez, en el nivel principal
+/// del cuerpo. Con eso, copiarlas al crear la función anónima da lo mismo que en Python,
+/// donde la función lee la variable cuando corre.
+fn capturables(funcion: &ast::Funcion) -> HashSet<String> {
+    fn contar(sentencias: &[ast::Sentencia], conteo: &mut HashMap<String, usize>) {
+        fn sumar(conteo: &mut HashMap<String, usize>, nombre: &str, veces: usize) {
+            *conteo.entry(nombre.to_string()).or_default() += veces;
+        }
+        for sentencia in sentencias {
+            match sentencia {
+                ast::Sentencia::Asignacion { destino, .. } => {
+                    if let ast::Destino::Variable(nombre) = destino.as_ref() {
+                        sumar(conteo, nombre, 1);
+                    }
+                }
+                ast::Sentencia::Desempacar { nombres, .. } => {
+                    for nombre in nombres {
+                        sumar(conteo, nombre, 1);
+                    }
+                }
+                ast::Sentencia::Para {
+                    variables, cuerpo, ..
+                } => {
+                    for variable in variables {
+                        sumar(conteo, variable, 2);
+                    }
+                    contar(cuerpo, conteo);
+                }
+                ast::Sentencia::Si { ramas, sino, .. } => {
+                    for (_, cuerpo) in ramas {
+                        contar(cuerpo, conteo);
+                    }
+                    if let Some(cuerpo) = sino {
+                        contar(cuerpo, conteo);
+                    }
+                }
+                ast::Sentencia::Mientras { cuerpo, .. } => contar(cuerpo, conteo),
+                ast::Sentencia::Coincidir { casos, .. } => {
+                    for caso in casos {
+                        if let ast::Patron::Variante { enlaces, .. } = &caso.patron {
+                            for enlace in enlaces.iter().flatten() {
+                                sumar(conteo, enlace, 2);
+                            }
+                        }
+                        contar(&caso.cuerpo, conteo);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut conteo = HashMap::new();
+    contar(&funcion.cuerpo, &mut conteo);
+    let mut principales = HashSet::new();
+    for sentencia in &funcion.cuerpo {
+        match sentencia {
+            ast::Sentencia::Asignacion { destino, .. } => {
+                if let ast::Destino::Variable(nombre) = destino.as_ref() {
+                    principales.insert(nombre.clone());
+                }
+            }
+            ast::Sentencia::Desempacar { nombres, .. } => {
+                principales.extend(nombres.iter().cloned())
+            }
+            _ => {}
+        }
+    }
+    let mut resultado: HashSet<String> = funcion
+        .parametros
+        .iter()
+        .filter(|p| !conteo.contains_key(&p.nombre))
+        .map(|p| p.nombre.clone())
+        .collect();
+    resultado.extend(
+        principales
+            .into_iter()
+            .filter(|nombre| conteo.get(nombre) == Some(&1)),
+    );
+    resultado
+}
+
 fn constante_ocupada(nombre: &str, posicion: Posicion) -> Error {
     Error::nuevo(format!("'{nombre}' es una constante"), posicion)
         .con_ayuda("una constante no cambia; usa otro nombre para la variable")
@@ -3379,7 +3759,34 @@ fn tipo_escrito(tipo: &ast::TipoEscrito, definiciones: &Definiciones) -> Result<
         "Resultado" => {
             let [valor, error] = <[Tipo; 2]>::try_from(argumentos(2, "Resultado[Entero, Texto]")?)
                 .unwrap_or_else(|_| unreachable!("se revisó la cantidad"));
+            if contiene_funcion(&valor) || contiene_funcion(&error) {
+                return Err(Error::nuevo(
+                    "un Resultado todavía no puede llevar una Función",
+                    tipo.posicion,
+                ));
+            }
             Ok(Tipo::Resultado(Box::new(valor), Box::new(error)))
+        }
+        "Función" | "Funcion" => {
+            let Some((retorno, parametros)) = tipo.argumentos.split_last() else {
+                return Err(Error::nuevo(
+                    "Función lleva entre corchetes los tipos de sus parámetros y, al final, el que regresa",
+                    tipo.posicion,
+                )
+                .con_ayuda("por ejemplo: Función[Entero, Entero], o Función[Texto, Nada] si no regresa nada"));
+            };
+            let retorno = if retorno.nombre == "Nada" && retorno.argumentos.is_empty() {
+                Tipo::Nada
+            } else {
+                tipo_escrito(retorno, definiciones)?
+            };
+            Ok(Tipo::Funcion(
+                parametros
+                    .iter()
+                    .map(|p| tipo_escrito(p, definiciones))
+                    .collect::<Result<_, _>>()?,
+                Box::new(retorno),
+            ))
         }
         "Tupla" => {
             if tipo.argumentos.is_empty() {
@@ -3668,6 +4075,7 @@ fn binaria(
         };
 
     let resultado = match operador {
+        O::En | O::NoEn if contiene_funcion(&b) => None,
         O::En | O::NoEn => match &b {
             Tipo::Lista(elemento) | Tipo::Diccionario(elemento, _) => {
                 match convertir(izquierda, elemento) {
@@ -3706,7 +4114,11 @@ fn binaria(
             Some(construir(Tipo::Booleano, izquierda, derecha))
         }
         O::Igual | O::Distinto
-            if a == b && !a.es_numero() && a != Tipo::Texto && a != Tipo::Nada =>
+            if a == b
+                && !a.es_numero()
+                && a != Tipo::Texto
+                && a != Tipo::Nada
+                && !contiene_funcion(&a) =>
         {
             Some(construir(Tipo::Booleano, izquierda, derecha))
         }

@@ -293,9 +293,9 @@ pub enum Expresion {
         condicion: Option<Box<Expresion>>,
         posicion: Posicion,
     },
-    /// Una función anónima de un parámetro: `x => x * 2`.
+    /// Una función anónima: `x => x * 2`, `(a, b) => a + b` o `() => 0`.
     Funcion {
-        parametro: String,
+        parametros: Vec<String>,
         cuerpo: Box<Expresion>,
         posicion: Posicion,
     },

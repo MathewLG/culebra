@@ -1,0 +1,6 @@
+error: la función anónima no puede usar 'i' porque esa variable cambia
+ --> tests/errores/anonima_captura_variable_de_ciclo.clb:3:36
+  |
+3 |         f: Función[Entero] = () => i
+  |                                    ^
+  = ayuda: una función anónima copia las variables que usa al crearse; usa solo variables que se asignan una vez, fuera de ciclos y condiciones, o parámetros que no se reasignan

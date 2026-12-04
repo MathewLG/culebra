@@ -1,0 +1,5 @@
+función doble(x: Entero) -> Entero:
+    regresa x * 2
+
+función principal():
+    imprimir(doble)

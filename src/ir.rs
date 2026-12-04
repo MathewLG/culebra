@@ -24,6 +24,8 @@ pub enum Tipo {
     Diccionario(Box<Tipo>, Box<Tipo>),
     /// `Tupla[Entero, Texto]`: valores fijos de distintos tipos, como una tupla de Python.
     Tupla(Vec<Tipo>),
+    /// `Función[Entero, Texto]`: los tipos de los parámetros y, al final, el de regreso.
+    Funcion(Vec<Tipo>, Box<Tipo>),
 }
 
 impl Tipo {
@@ -46,6 +48,14 @@ impl Tipo {
             Tipo::Tupla(elementos) => {
                 let nombres: Vec<String> = elementos.iter().map(Tipo::nombre).collect();
                 format!("Tupla[{}]", nombres.join(", "))
+            }
+            Tipo::Funcion(parametros, retorno) => {
+                let nombres: Vec<String> = parametros
+                    .iter()
+                    .chain(std::iter::once(&**retorno))
+                    .map(Tipo::nombre)
+                    .collect();
+                format!("Función[{}]", nombres.join(", "))
             }
         }
     }
@@ -242,6 +252,25 @@ pub enum FormaExpresion {
     Diccionario(Vec<(Expresion, Expresion)>),
     /// `(a, b)`
     Tupla(Vec<Expresion>),
+    /// Una función del programa usada como valor: `aplicar(doble, 3)`. `referencias` dice,
+    /// como en una llamada, qué parámetros recibe prestados.
+    FuncionNombrada {
+        nombre: String,
+        referencias: Vec<bool>,
+    },
+    /// `(a, b) => a + b`. Los parámetros y las variables capturadas llevan nombres propios
+    /// (`a·f`), así que el cuerpo no se confunde con las variables de afuera. Cada captura
+    /// guarda el valor que se copia al crear la función.
+    Anonima {
+        parametros: Vec<(String, Tipo)>,
+        capturas: Vec<(String, Expresion)>,
+        cuerpo: Box<Expresion>,
+    },
+    /// La llamada a una función guardada en un valor: `f(3)`.
+    LlamarValor {
+        funcion: Box<Expresion>,
+        argumentos: Vec<Expresion>,
+    },
     /// `tupla[1]`: el índice siempre está escrito en el programa y ya se revisó.
     ElementoTupla {
         tupla: Box<Expresion>,
