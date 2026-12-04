@@ -1,0 +1,8 @@
+16.25
+{'el': 3, 'perro': 1, 'y': 2, 'gato': 1, 'ratón': 1}
+[2, 3, 5, 7, 11, 13, 17, 19, 23, 29]
+1 None
+¡hola, Ana! 3
+False
+RuntimeError: división entre cero
+TypeError: suma_cuadrados: el parámetro 'numeros' debe ser Lista[Decimal] y recibió un str
