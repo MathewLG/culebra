@@ -93,7 +93,7 @@ El mismo programa en Culebra y en Python, con la misma salida, medido con [`banc
 
 En cálculo numérico, Culebra ya cumple la meta del proyecto: al menos 20 veces más rápido que Python y a menos del doble de Rust escrito a mano. Donde abundan los textos y diccionarios, todavía paga el costo de compartir cada valor con `Rc`. Bajar ese costo es el trabajo de la fase 4.
 
-**La métrica del proyecto** es qué parte de las lecturas de valores compartidos (textos, listas, estructuras) todavía copia un `Rc`. El análisis de propiedad mueve el valor en su última lectura y lo presta donde solo se lee. En todos los programas de prueba, **18.3%** de las lecturas se cuentan con `Rc`: de 334 lecturas, 38 se mueven, 235 se prestan y 61 se cuentan. La meta es bajar de 5%. `culebra estadisticas programa.clb` da la cifra para un programa.
+**La métrica del proyecto** es qué parte de las lecturas de valores compartidos (textos, listas, estructuras) todavía copia un `Rc`. El análisis de propiedad mueve el valor en su última lectura y lo presta donde solo se lee. En todos los programas de prueba, **15.5%** de las lecturas se cuentan con `Rc`: de 336 lecturas, 36 se mueven, 248 se prestan y 52 se cuentan. La meta es bajar de 5%. `culebra estadisticas programa.clb` da la cifra para un programa.
 
 ## Errores en español
 

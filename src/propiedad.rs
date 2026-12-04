@@ -340,7 +340,10 @@ fn prestadas_en(sentencia: &Sentencia) -> Vivas {
         }
     };
     match &sentencia.forma {
-        FormaSentencia::AsignarIndice { objeto, valor, .. } if !usa_actual(valor) => {
+        FormaSentencia::AsignarIndice { objeto, valor, .. }
+        | FormaSentencia::AsignarCampo { objeto, valor, .. }
+            if !usa_actual(valor) =>
+        {
             agregar(objeto);
         }
         FormaSentencia::ParaEn { coleccion, .. } if coleccion.tipo == Tipo::Texto => {
@@ -428,10 +431,19 @@ pub fn prestados(expresion: &Expresion) -> Vec<&Expresion> {
                         lista.extend(argumentos.first());
                     }
                 }
+                Tipo::Opcion(_) | Tipo::Resultado(..)
+                    if matches!(
+                        metodo.as_str(),
+                        "es_algo" | "es_nada" | "es_ok" | "es_error"
+                    ) =>
+                {
+                    lista.push(objeto);
+                }
                 _ => {}
             }
             lista
         }
+        FormaExpresion::Ordenar { lista, .. } => vec![lista],
         FormaExpresion::Binaria {
             izquierda, derecha, ..
         } if !(izquierda.tipo.es_copia() && derecha.tipo.es_copia()) => {
@@ -563,7 +575,8 @@ fn usa_actual(expresion: &Expresion) -> bool {
 
 fn contar_sentencia(sentencia: &Sentencia, conteo: &mut Estadisticas) {
     let prestada_aqui = |expresion: &Expresion| match &sentencia.forma {
-        FormaSentencia::AsignarIndice { objeto, valor, .. } => {
+        FormaSentencia::AsignarIndice { objeto, valor, .. }
+        | FormaSentencia::AsignarCampo { objeto, valor, .. } => {
             !usa_actual(valor) && std::ptr::eq(objeto, expresion)
         }
         FormaSentencia::ParaEn { coleccion, .. } => {
@@ -662,7 +675,7 @@ fn contar_expresion(expresion: &Expresion, prestada: bool, conteo: &mut Estadist
             clave,
             descendente,
         } => {
-            contar_expresion(lista, false, conteo);
+            contar_expresion(lista, true, conteo);
             contar_expresion(descendente, false, conteo);
             if let Some((_, cuerpo)) = clave {
                 contar_expresion(cuerpo, false, conteo);

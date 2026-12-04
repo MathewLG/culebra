@@ -937,7 +937,7 @@ impl Generador {
                     format!(
                         "{{ let culebra_valor = {}; {}.borrow_mut().{campo} = culebra_valor; }}",
                         expresion_rust(valor),
-                        expresion_rust(objeto)
+                        prestado(objeto)
                     )
                 };
                 self.linea(nivel, &texto);
@@ -1498,8 +1498,8 @@ fn expresion_rust(expresion: &Expresion) -> String {
                 None => ("culebra_x".to_string(), "culebra_x.clone()".to_string()),
             };
             format!(
-                "{{ let culebra_l = {}; let culebra_d = {}; let culebra_e = culebra_l.borrow().clone(); let mut culebra_k = Vec::new(); for {parametro} in culebra_e.iter() {{ let mut {parametro} = {parametro}.clone(); culebra_k.push({cuerpo}); }} culebra_reordenar(&culebra_l, culebra_e, culebra_k, culebra_d); }}",
-                expresion_rust(lista),
+                "{{ let culebra_l = &{}; let culebra_d = {}; let culebra_e = culebra_l.borrow().clone(); let mut culebra_k = Vec::new(); for {parametro} in culebra_e.iter() {{ let mut {parametro} = {parametro}.clone(); culebra_k.push({cuerpo}); }} culebra_reordenar(culebra_l, culebra_e, culebra_k, culebra_d); }}",
+                prestado(lista),
                 expresion_rust(descendente)
             )
         }
@@ -1565,10 +1565,10 @@ fn metodo_rust(objeto: &Expresion, metodo: &str, argumentos_ir: &[Expresion]) ->
         _ => {}
     }
     match (&objeto.tipo, metodo) {
-        (Tipo::Opcion(_), "es_algo") => return format!("({objeto_rust}).is_some()"),
-        (Tipo::Opcion(_), "es_nada") => return format!("({objeto_rust}).is_none()"),
-        (Tipo::Resultado(..), "es_ok") => return format!("({objeto_rust}).is_ok()"),
-        (Tipo::Resultado(..), "es_error") => return format!("({objeto_rust}).is_err()"),
+        (Tipo::Opcion(_), "es_algo") => return format!("({}).is_some()", prestado(objeto)),
+        (Tipo::Opcion(_), "es_nada") => return format!("({}).is_none()", prestado(objeto)),
+        (Tipo::Resultado(..), "es_ok") => return format!("({}).is_ok()", prestado(objeto)),
+        (Tipo::Resultado(..), "es_error") => return format!("({}).is_err()", prestado(objeto)),
         (Tipo::Opcion(_), "valor") => return format!("culebra_valor_opcion({objeto_rust})"),
         (Tipo::Resultado(..), "valor") => {
             return format!("culebra_valor_resultado({objeto_rust})");
