@@ -8,6 +8,7 @@ pub mod error;
 pub mod generador;
 pub mod ir;
 pub mod lexico;
+pub mod paralelo;
 pub mod propiedad;
 pub mod python;
 pub mod semantico;
@@ -38,6 +39,18 @@ pub fn estadisticas(fuente: &str) -> Result<propiedad::Estadisticas, Error> {
     propiedad::prestar_parametros(&mut revisado);
     propiedad::mover_ultimos_usos(&mut revisado);
     Ok(propiedad::estadisticas(&revisado))
+}
+
+/// Cada ciclo del programa, con su función, su línea y si se reparte entre núcleos o por qué
+/// no. Es lo que muestra `culebra explicar`.
+pub fn explicar_paralelismo(fuente: &str) -> Result<Vec<paralelo::Explicacion>, Error> {
+    let fuente = normalizar(fuente);
+    let tokens = lexico::analizar(&fuente)?;
+    let programa = sintactico::analizar(&tokens)?;
+    let mut revisado = semantico::revisar(&programa)?;
+    propiedad::prestar_parametros(&mut revisado);
+    propiedad::mover_ultimos_usos(&mut revisado);
+    Ok(paralelo::explicar(&revisado))
 }
 
 /// Traduce el código de un archivo `.clb` a Python, con la misma salida que el programa

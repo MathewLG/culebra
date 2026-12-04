@@ -287,7 +287,7 @@ impl Generador {
 
     fn sentencia(&mut self, sangria: usize) {
         let anidar = sangria < 4;
-        match self.azar.hasta(17) {
+        match self.azar.hasta(18) {
             0..=2 => {
                 let tipo = *self.azar.elegir(&TODOS);
                 let nombre = self.nombre_nuevo("v");
@@ -376,6 +376,7 @@ impl Generador {
             12 | 13 => self.cambiar_coleccion(sangria),
             14 if anidar && self.ciclos < 2 => self.para_en(sangria),
             15 | 16 if anidar => self.coincidir(sangria),
+            17 if anidar && self.ciclos == 0 => self.para_repartible(sangria),
             _ => self.imprimir(sangria),
         }
     }
@@ -545,6 +546,51 @@ impl Generador {
         self.bloque_azar(sangria + 1, 1, 3);
         self.ambitos.pop();
         self.ciclos -= 1;
+    }
+
+    /// Un ciclo con la forma que el compilador puede repartir entre núcleos: cada vuelta
+    /// calcula con números y guarda su resultado en `lista[i]`. Si la expresión al azar usa
+    /// algo que no se puede compartir entre hilos, el ciclo va en secuencia: también sirve.
+    fn para_repartible(&mut self, sangria: usize) {
+        let lista = self.nombre_nuevo("r");
+        let vueltas = 1 + self.azar.hasta(12);
+        let relleno = self.nombre_comun("k");
+        self.linea(
+            sangria,
+            &format!("{lista} = [0 para {relleno} en rango({vueltas})]"),
+        );
+        let variable = self.nombre_nuevo("i");
+        let secuencia = if self.azar.probabilidad(20) {
+            " en secuencia"
+        } else {
+            ""
+        };
+        self.linea(
+            sangria,
+            &format!("para {variable} en rango({vueltas}){secuencia}:"),
+        );
+        self.ciclos += 1;
+        self.ambitos.push(Vec::new());
+        self.declarar(variable.clone(), Tipo::Entero, true);
+        let acumulado = self.nombre_nuevo("a");
+        let inicial = self.expresion(Tipo::Entero, 2);
+        self.linea(sangria + 1, &format!("{acumulado} = {inicial}"));
+        self.declarar(acumulado.clone(), Tipo::Entero, false);
+        let interna = self.nombre_nuevo("j");
+        let internas = self.azar.hasta(5);
+        self.linea(
+            sangria + 1,
+            &format!("para {interna} en rango({internas}):"),
+        );
+        self.ambitos.push(Vec::new());
+        self.declarar(interna, Tipo::Entero, true);
+        let suma = self.expresion(Tipo::Entero, 2);
+        self.linea(sangria + 2, &format!("{acumulado} += {suma}"));
+        self.ambitos.pop();
+        self.linea(sangria + 1, &format!("{lista}[{variable}] = {acumulado}"));
+        self.ambitos.pop();
+        self.ciclos -= 1;
+        self.declarar(lista, Tipo::ListaEntero, false);
     }
 
     fn mientras(&mut self, sangria: usize) {

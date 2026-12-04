@@ -1,0 +1,9 @@
+# Un ciclo que se reparte, pero cuyos índices salen de la lista: va en secuencia y falla en
+# su vuelta, sin calcular antes las mil millones de vueltas.
+función cuadrado(n: Entero) -> Entero:
+    regresa n * n
+
+función principal():
+    r = [0, 0, 0]
+    para i en rango(1000000000):
+        r[i] = cuadrado(i)

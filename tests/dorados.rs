@@ -43,10 +43,23 @@ fn leer(ruta: &str) -> Option<String> {
 
 #[test]
 fn programas_dan_la_salida_esperada() {
+    // Con 4 hilos los ciclos repartidos corren en paralelo aunque la máquina tenga un núcleo.
+    revisar_programas(|_| true, "4");
+}
+
+#[test]
+fn los_ciclos_repartidos_dan_lo_mismo_con_cualquier_numero_de_hilos() {
+    for hilos in ["1", "2", "3", "7"] {
+        revisar_programas(|base| base.contains("paralelo"), hilos);
+    }
+}
+
+fn revisar_programas(elegir: impl Fn(&str) -> bool, hilos: &str) {
     let mut fallas = Vec::new();
-    for base in programas("programas") {
+    for base in programas("programas").into_iter().filter(|b| elegir(b)) {
         let salida = culebra()
             .args(["correr", &format!("{base}.clb")])
+            .env("CULEBRA_HILOS", hilos)
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&salida.stdout);
@@ -54,7 +67,7 @@ fn programas_dan_la_salida_esperada() {
         let esperada = leer(&format!("{base}.salida")).unwrap_or_default();
         if stdout != esperada {
             fallas.push(format!(
-                "{base}: salida distinta\n--- esperada\n{esperada}--- obtenida\n{stdout}{stderr}"
+                "{base} ({hilos} hilos): salida distinta\n--- esperada\n{esperada}--- obtenida\n{stdout}{stderr}"
             ));
             continue;
         }

@@ -1,0 +1,74 @@
+# Ciclos que el compilador reparte entre los núcleos. La salida tiene que ser la misma que en
+# secuencia (y que en Python).
+
+función colatz(n: Entero) -> Entero:
+    pasos = 0
+    mientras n != 1:
+        si n % 2 == 0:
+            n = n // 2
+        sino:
+            n = 3 * n + 1
+        pasos += 1
+    regresa pasos
+
+función es_primo(n: Entero) -> Booleano:
+    si n < 2:
+        regresa falso
+    d = 2
+    mientras d * d <= n:
+        si n % d == 0:
+            regresa falso
+        d += 1
+    regresa verdadero
+
+función suavizar(entrada: Lista[Decimal], salida: Lista[Decimal]):
+    para i en rango(longitud(entrada)):
+        total = 0.0
+        para d en rango(-2, 3):
+            j = i + d
+            si j >= 0 y j < longitud(entrada):
+                total += entrada[j] / 5
+        salida[i] = total
+
+función principal():
+    n = 300
+    pasos = [0 para i en rango(n)]
+    para i en rango(1, n):
+        pasos[i] = colatz(i)
+    imprimir(pasos[1], pasos[27], pasos[n - 1], pasos[97])
+
+    primos = [falso para i en rango(n)]
+    para i en rango(n):
+        primos[i] = es_primo(i)
+    cuantos = 0
+    para p en primos:
+        si p:
+            cuantos += 1
+    imprimir(cuantos)
+
+    # Un ciclo anidado que rompe adentro; el de afuera se reparte.
+    primer_divisor = [0 para i en rango(50)]
+    para i en rango(2, 50):
+        encontrado = i
+        para d en rango(2, i):
+            si i % d == 0:
+                encontrado = d
+                romper
+        primer_divisor[i] = encontrado
+    imprimir(primer_divisor)
+
+    datos = [decimal(i * i % 7) para i en rango(20)]
+    suave = [0.0 para i en rango(20)]
+    suavizar(datos, suave)
+    imprimir(suave)
+
+    # Si la lista leída es la misma que la escrita, cada vuelta ve lo que escribió la
+    # anterior: va en secuencia.
+    suavizar(datos, datos)
+    imprimir(datos)
+
+    # en secuencia: el usuario pide que no se reparta.
+    cuadrados = [0 para i en rango(10)]
+    para i en rango(10) en secuencia:
+        cuadrados[i] = colatz(i + 1) * colatz(i + 1)
+    imprimir(cuadrados)

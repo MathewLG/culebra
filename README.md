@@ -53,6 +53,7 @@ Culebra traduce tu programa a Rust y deja que el compilador de Rust lo convierta
 - **Comprensiones de lista:** `[n * n para n en rango(10) si n % 2 == 0]`.
 - **Ordenar con clave:** `palabras.ordenar(por = p => longitud(p), descendente = verdadero)`, estable como en Python. También `lista.tomar(n)`.
 - **Archivos:** `usar es::archivo` y luego `archivo.líneas(ruta)` o `archivo.leer(ruta)`.
+- **Paralelismo automático:** un `para i en rango(...)` cuyas vueltas son independientes se reparte entre los núcleos sin que el programa diga nada. `para ... en secuencia:` lo impide.
 - **Errores al ejecutar en español:** división entre cero y desbordes de `Entero` detienen el programa con un mensaje claro, en lugar de dar un resultado equivocado.
 
 Las palabras clave aceptan acento o no (`función` o `funcion`). Como `y`, `o` y `no` son palabras clave, no se pueden usar como nombres de variable.
@@ -61,7 +62,7 @@ Como en Python, una lista o una estructura se comparte: después de `b = a`, un 
 
 El hito de la fase 2 se cumple: el programa de conteo de palabras del documento de diseño ([`tests/programas/conteo_de_palabras.clb`](tests/programas/conteo_de_palabras.clb)) compila y da el mismo resultado que su versión en Python.
 
-La fase 3 también se cumple: los errores más comunes de principiante tienen un mensaje revisado y probado, y todos los programas de prueba dan la misma salida traducidos a Python. La fase 4 (propiedad) empezó: movimientos por último uso y préstamos de lectura.
+La fase 3 también se cumple: los errores más comunes de principiante tienen un mensaje revisado y probado, y todos los programas de prueba dan la misma salida traducidos a Python. La fase 4 (propiedad) avanzó: movimientos por último uso, préstamos de lectura dentro y entre funciones, y paralelismo automático.
 
 ## Uso
 
@@ -75,6 +76,7 @@ culebra compilar programa.clb -o programa   # crea un ejecutable
 culebra ver-rust programa.clb               # muestra el Rust generado
 culebra traducir --a python programa.clb    # lo traduce a Python
 culebra estadisticas programa.clb           # cuántas lecturas se mueven, se prestan o se cuentan
+culebra explicar programa.clb               # qué ciclos se reparten entre núcleos y por qué
 ```
 
 `traducir --a python` genera Python legible que imprime exactamente lo mismo que el programa compilado, incluidos los errores al ejecutar: los desbordes de `Entero` se imitan aunque Python no tenga límite para los enteros. Sirve como salida de emergencia, y el compilador lo usa para probarse a sí mismo.
@@ -87,13 +89,39 @@ El mismo programa en Culebra y en Python, con la misma salida, medido con [`banc
 
 | Programa | Culebra | Python | Rust a mano | Contra Python |
 |---|---|---|---|---|
-| [spectral-norm](bancos/spectral_norm.clb) (n = 1000) | 0.065 s | 4.41 s | 0.044 s | 68 veces más rápido |
-| [n-body](bancos/nbody.clb) (200,000 pasos) | 0.045 s | 0.64 s | | 14 veces más rápido |
+| [spectral-norm](bancos/spectral_norm.clb) (n = 1000) | 0.049 s | 4.48 s | 0.062 s | 90 veces más rápido |
+| [n-body](bancos/nbody.clb) (200,000 pasos) | 0.044 s | 0.64 s | | 14 veces más rápido |
 | [conteo de palabras](tests/programas/conteo_de_palabras.clb) (27 MB) | 0.57 s | 0.73 s | | 1.3 veces más rápido |
+
+Medido en una máquina de 2 núcleos. En spectral-norm, Culebra reparte solo los dos ciclos que multiplican la matriz; con un solo hilo (`CULEBRA_HILOS=1`) tarda 0.068 s. El Rust a mano de la tabla es el de un solo hilo, así que esa comparación favorece a Culebra. n-body no se reparte: cada paso depende del anterior.
 
 En cálculo numérico, Culebra ya cumple la meta del proyecto: al menos 20 veces más rápido que Python y a menos del doble de Rust escrito a mano. Donde abundan los textos y diccionarios, todavía paga el costo de compartir cada valor con `Rc`. Bajar ese costo es el trabajo de la fase 4.
 
 **La métrica del proyecto** es qué parte de las lecturas de valores compartidos (textos, listas, estructuras) todavía copia un `Rc`. El análisis de propiedad mueve el valor en su última lectura y lo presta donde solo se lee, también entre funciones: un parámetro que la función solo lee se recibe como `&T`, y la lista que recorre un `para` se presta durante todo el ciclo. En todos los programas de prueba, **8.9%** de las lecturas se cuentan con `Rc`: de 349 lecturas, 26 se mueven, 292 se prestan y 31 se cuentan. La meta es bajar de 5%. `culebra estadisticas programa.clb` da la cifra para un programa.
+
+## Paralelismo automático
+
+Un ciclo se reparte entre los núcleos cuando el compilador demuestra que sus vueltas no dependen unas de otras:
+
+```
+función multiplicar(v: Lista[Decimal], resultado: Lista[Decimal], n: Entero):
+    para i en rango(n):
+        suma = 0.0
+        para j en rango(n):
+            suma += a(i, j) * v[j]
+        resultado[i] = suma
+```
+
+La regla: cada vuelta calcula con números y listas de números que el ciclo no cambia, llama solo a funciones que calculan con números, y termina guardando su resultado en su propio elemento, `resultado[i]`. Los resultados se escriben en orden, así que la salida es la misma que en secuencia, y la misma que en Python. Si una vuelta falla, sale el error de la primera vuelta que falló, igual que en secuencia.
+
+Un ciclo va en secuencia si una vuelta usa lo que calculó la anterior, si imprime, si lee la lista que escribe, o si hace tan poco trabajo que repartirlo costaría más. Al correr, también va en secuencia si hay un solo núcleo o si la lista escrita es la misma que una leída. `culebra explicar programa.clb` dice, ciclo por ciclo, si se reparte y por qué no:
+
+```
+línea 7 (multiplicar_av): se reparte entre los núcleos
+línea 29 (principal): va en secuencia porque la última sentencia no guarda el resultado de la vuelta en lista[i]
+```
+
+El reparto usa los hilos de la biblioteca estándar de Rust, sin dependencias. `CULEBRA_HILOS` fija cuántos hilos usa un programa compilado.
 
 ## Errores en español
 

@@ -626,8 +626,9 @@ impl Revisor<'_> {
                 variables,
                 iterable,
                 cuerpo,
+                en_secuencia,
                 ..
-            } => self.para(variables, iterable, cuerpo)?,
+            } => self.para(variables, iterable, cuerpo, *en_secuencia)?,
             ast::Sentencia::Regresa { valor, posicion } => {
                 self.regresa(valor.as_ref(), *posicion)?
             }
@@ -874,6 +875,7 @@ impl Revisor<'_> {
         variables: &[String],
         iterable: &ast::Expresion,
         cuerpo: &[ast::Sentencia],
+        en_secuencia: bool,
     ) -> Result<FormaSentencia, Error> {
         if let ast::Expresion::Llamada {
             nombre,
@@ -896,6 +898,7 @@ impl Revisor<'_> {
                 fin,
                 paso,
                 cuerpo,
+                en_secuencia,
             });
         }
         let coleccion = self.valor(iterable)?;

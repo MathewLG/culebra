@@ -439,6 +439,7 @@ fn sentencia_(
             fin,
             paso,
             cuerpo,
+            ..
         } => {
             let variables = [variable.clone()];
             let mut cabeza = ciclo_con_variables(cuerpo, &variables, vivas, marcar, externas);
