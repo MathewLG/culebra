@@ -5,7 +5,8 @@
 //! 3. La etapa 1 vuelve a compilar `culebra.clb`: el Rust debe ser idéntico al de la etapa
 //!    0. Ese punto fijo es la prueba de que el compilador se compila a sí mismo.
 //! 4. La etapa 1 compila los programas de prueba que caben en su subconjunto, y cada uno da
-//!    la misma salida que con el compilador principal.
+//!    la misma salida y el mismo mensaje de error que con el compilador principal (sin la
+//!    línea: el autocompilador no la sabe).
 
 use std::env;
 use std::fs;
@@ -127,11 +128,13 @@ fn culebra_se_compila_a_si_misma() {
         let esperada = fs::read(format!("{base}.salida"))
             .map(|s| normalizar(&s))
             .unwrap_or_default();
+        // El autocompilador no dice la línea del error: se compara solo el mensaje.
+        let primera = |texto: String| texto.lines().next().unwrap_or_default().to_string() + "\n";
         let error = fs::read(format!("{base}.error"))
             .ok()
-            .map(|s| normalizar(&s));
+            .map(|s| primera(normalizar(&s)));
         let obtenida = normalizar(&salida.stdout);
-        let stderr = normalizar(&salida.stderr);
+        let stderr = primera(normalizar(&salida.stderr));
         let bien = obtenida == esperada
             && match &error {
                 Some(error) => !salida.status.success() && stderr == *error,

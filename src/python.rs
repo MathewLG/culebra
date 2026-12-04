@@ -309,6 +309,69 @@ def _archivo_leer(ruta):
     _falla(f"no pude leer el archivo '{ruta}': {motivo}")
 
 
+def _archivo_guardar(ruta, texto, modo):
+    try:
+        with open(ruta, modo, encoding="utf-8", newline="") as archivo:
+            archivo.write(texto)
+        return
+    except FileNotFoundError:
+        motivo = "no existe la carpeta"
+    except PermissionError:
+        motivo = "no tengo permiso para escribirlo"
+    except OSError as error:
+        motivo = str(error)
+    _falla(f"no pude escribir el archivo '{ruta}': {motivo}")
+
+
+def _archivo_escribir(ruta, texto):
+    _archivo_guardar(ruta, texto, "w")
+
+
+def _archivo_agregar(ruta, texto):
+    _archivo_guardar(ruta, texto, "a")
+
+
+def _archivo_borrar(ruta):
+    import os
+    try:
+        os.remove(ruta)
+        return
+    except FileNotFoundError:
+        motivo = "no existe"
+    except PermissionError:
+        motivo = "no tengo permiso para borrarlo"
+    except OSError as error:
+        motivo = str(error)
+    _falla(f"no pude borrar el archivo '{ruta}': {motivo}")
+
+
+def _archivo_existe(ruta):
+    import os
+    return os.path.exists(ruta)
+
+
+def _leer_linea():
+    sys.stdout.flush()
+    linea = sys.stdin.readline()
+    if linea == "":
+        return None
+    if linea.endswith("\n"):
+        linea = linea[:-1]
+        if linea.endswith("\r"):
+            linea = linea[:-1]
+    return linea
+
+
+def _sistema_salir(codigo):
+    sys.stdout.flush()
+    sys.exit(max(0, min(255, codigo)))
+
+
+def _sistema_variable(nombre):
+    import os
+    return os.environ.get(nombre)
+
+
 def _archivo_lineas(ruta):
     partes = _archivo_leer(ruta).split("\n")
     if partes and partes[-1] == "":
@@ -318,12 +381,29 @@ def _archivo_lineas(ruta):
 
 const PRINCIPAL: &str = r#"
 
+def _linea_de(rastro):
+    """La línea de Culebra del marco más profundo de este archivo que corresponde a una."""
+    import bisect
+    archivo = _main.__code__.co_filename
+    linea = 0
+    while rastro is not None:
+        if rastro.tb_frame.f_code.co_filename == archivo:
+            i = bisect.bisect_right(_LINEAS_PYTHON, rastro.tb_lineno) - 1
+            if i >= 0:
+                linea = _LINEAS_CULEBRA[i]
+        rastro = rastro.tb_next
+    return linea
+
+
 def _main():
     try:
         principal()
     except _ErrorCulebra as error:
         sys.stdout.flush()
         print(f"error al ejecutar el programa: {error}", file=sys.stderr)
+        linea = _linea_de(error.__traceback__)
+        if linea:
+            print(f" --> {_ARCHIVO}:{linea}", file=sys.stderr)
         sys.exit(101)
 
 
@@ -334,6 +414,7 @@ if __name__ == "__main__":
 pub fn traducir(programa: &Programa, archivo: &str) -> String {
     let mut traductor = Traductor {
         python: String::new(),
+        lineas: Vec::new(),
         contador: 0,
         parametros: programa
             .funciones
@@ -370,12 +451,34 @@ pub fn traducir(programa: &Programa, archivo: &str) -> String {
     for funcion in &programa.funciones {
         traductor.funcion(funcion);
     }
+    // De la posición de cada sentencia en el texto, su línea en Python; la tabla va al final
+    // para no mover ninguna de las líneas que describe.
+    let mut python_lineas = Vec::new();
+    let mut culebra_lineas = Vec::new();
+    let mut linea = 1;
+    let mut recorrido = 0;
+    for (posicion, linea_culebra) in &traductor.lineas {
+        linea += traductor.python[recorrido..*posicion].matches('\n').count();
+        recorrido = *posicion;
+        python_lineas.push(linea.to_string());
+        culebra_lineas.push(linea_culebra.to_string());
+    }
+    let _ = write!(
+        traductor.python,
+        "\n\n_ARCHIVO = {}\n_LINEAS_PYTHON = [{}]\n_LINEAS_CULEBRA = [{}]\n",
+        texto_python(archivo),
+        python_lineas.join(", "),
+        culebra_lineas.join(", ")
+    );
     traductor.python.push_str(PRINCIPAL);
     traductor.python
 }
 
 struct Traductor {
     python: String,
+    /// Dónde empieza cada sentencia en `python` y su línea en Culebra, para que un error al
+    /// ejecutar diga la línea del programa original.
+    lineas: Vec<(usize, usize)>,
     /// Para dar nombres únicos a las variables auxiliares de `coincidir`.
     contador: usize,
     /// Los nombres de los parámetros de cada función, para las llamadas con nombre.
@@ -475,6 +578,7 @@ impl Traductor {
     }
 
     fn sentencia(&mut self, sentencia: &Sentencia, nivel: usize) {
+        self.lineas.push((self.python.len(), sentencia.linea));
         match &sentencia.forma {
             FormaSentencia::Expresion(expresion) => {
                 let texto = self.expresion(expresion);
@@ -803,6 +907,14 @@ impl Traductor {
             }
             FormaExpresion::Nada => "None".to_string(),
             FormaExpresion::Argumentos => "sys.argv[1:]".to_string(),
+            FormaExpresion::Biblioteca {
+                funcion,
+                argumentos,
+            } => {
+                let argumentos: Vec<String> =
+                    argumentos.iter().map(|a| self.expresion(a)).collect();
+                format!("_{funcion}({})", argumentos.join(", "))
+            }
             FormaExpresion::Algo(valor) => format!("_Algo({})", self.expresion(valor)),
             FormaExpresion::Ok(valor) => format!("_Ok({})", self.expresion(valor)),
             FormaExpresion::Error(valor) => format!("_Error({})", self.expresion(valor)),

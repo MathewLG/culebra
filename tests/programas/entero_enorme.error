@@ -1,1 +1,2 @@
 error al ejecutar el programa: este Decimal no cabe en un Entero
+ --> entero_enorme.clb:2

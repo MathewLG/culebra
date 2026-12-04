@@ -1,1 +1,2 @@
 error al ejecutar el programa: se pidió el valor de un Resultado que es error('archivo no encontrado')
+ --> valor_de_error.clb:4

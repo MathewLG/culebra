@@ -1,1 +1,2 @@
 error al ejecutar el programa: una potencia dio un resultado que no cabe en un Entero
+ --> potencia_desborda.clb:3

@@ -1,0 +1,21 @@
+usar es::archivo
+usar es::sistema
+
+función principal():
+    ruta = "culebra_prueba_archivos.txt"
+    archivo.escribir(ruta, "uno\n")
+    archivo.agregar(ruta, "dos\n")
+    imprimir(archivo.existe(ruta), archivo.líneas(ruta))
+    archivo.borrar(ruta)
+    imprimir(archivo.existe(ruta))
+
+    # Sin entrada, leer_línea da nada.
+    linea = leer_línea()
+    imprimir(linea.es_algo())
+
+    # Una variable de entorno que no existe.
+    imprimir(sistema.variable("CULEBRA_VARIABLE_QUE_NO_EXISTE").es_algo())
+
+    imprimir("antes de salir")
+    sistema.salir(0)
+    imprimir("esto no se imprime")

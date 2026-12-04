@@ -1,1 +1,2 @@
 error al ejecutar el programa: la clave 'b' no está en el diccionario
+ --> clave_inexistente.clb:3

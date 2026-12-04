@@ -1,1 +1,2 @@
 error al ejecutar el programa: una potencia con base negativa y exponente con decimales no da un número real
+ --> potencia_compleja.clb:3

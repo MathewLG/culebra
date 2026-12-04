@@ -739,6 +739,10 @@ pub fn prestados(expresion: &Expresion) -> Vec<&Expresion> {
         }
         FormaExpresion::Longitud(valor) => vec![valor],
         FormaExpresion::Archivo { argumentos, .. } => argumentos.iter().collect(),
+        FormaExpresion::Biblioteca { argumentos, .. } => argumentos
+            .iter()
+            .filter(|argumento| !argumento.tipo.es_copia())
+            .collect(),
         FormaExpresion::Externa { argumentos, .. } => argumentos
             .iter()
             .filter(|argumento| argumento.tipo == Tipo::Texto)
@@ -902,9 +906,9 @@ fn hijos(expresion: &mut Expresion) -> Vec<&mut Expresion> {
         } => std::iter::once(&mut **objeto)
             .chain(argumentos.iter_mut())
             .collect(),
-        FormaExpresion::Archivo { argumentos, .. } | FormaExpresion::Externa { argumentos, .. } => {
-            argumentos.iter_mut().collect()
-        }
+        FormaExpresion::Archivo { argumentos, .. }
+        | FormaExpresion::Biblioteca { argumentos, .. }
+        | FormaExpresion::Externa { argumentos, .. } => argumentos.iter_mut().collect(),
         FormaExpresion::Comprension { .. } | FormaExpresion::Ordenar { .. } => {
             unreachable!("las comprensiones y ordenar se recorren aparte")
         }
@@ -1075,6 +1079,7 @@ pub(crate) fn hijos_ref(expresion: &Expresion) -> Vec<&Expresion> {
         | FormaExpresion::Imprimir(argumentos)
         | FormaExpresion::Lista(argumentos)
         | FormaExpresion::Archivo { argumentos, .. }
+        | FormaExpresion::Biblioteca { argumentos, .. }
         | FormaExpresion::Externa { argumentos, .. } => argumentos.iter().collect(),
         FormaExpresion::Diccionario(pares) => pares
             .iter()

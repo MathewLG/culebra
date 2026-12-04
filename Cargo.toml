@@ -1,9 +1,21 @@
 [package]
-name = "culebra"
-version = "0.1.0"
+name = "culebra-lang"
+version = "0.2.0"
 edition = "2024"
 description = "Un lenguaje de programación en español que compila a Rust"
 repository = "https://github.com/MathewLG/culebra"
 readme = "README.md"
+license = "MIT OR Apache-2.0"
+keywords = ["language", "compiler", "spanish", "python", "transpiler"]
+categories = ["compilers", "command-line-utilities"]
+exclude = ["target", "bancos/*.py"]
+
+[lib]
+name = "culebra"
+path = "src/lib.rs"
+
+[[bin]]
+name = "culebra"
+path = "src/main.rs"
 
 [dependencies]

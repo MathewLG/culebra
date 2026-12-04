@@ -1,1 +1,2 @@
 error al ejecutar el programa: cambiar el signo dio un resultado que no cabe en un Entero
+ --> desborde_signo.clb:3

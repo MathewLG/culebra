@@ -15,6 +15,7 @@ Uso:
   culebra explicar <archivo.clb>               qué ciclos se reparten entre núcleos y por qué
   culebra formatear <archivo.clb>...           escribe los archivos en la forma canónica
   culebra formatear --revisar <archivo.clb>... solo dice cuáles no están formateados
+  culebra doctor                               revisa que estén Rust, cargo y Python
   culebra --version                            muestra la versión
   culebra ayuda                                muestra esta ayuda
 ";
@@ -59,6 +60,7 @@ fn main() -> ExitCode {
             "por ahora Culebra solo traduce a Python: culebra traducir --a python <archivo.clb>"
                 .to_string(),
         ),
+        ["doctor"] => Ok(doctor()),
         ["--version"] | ["-V"] => {
             println!("culebra {}", env!("CARGO_PKG_VERSION"));
             Ok(ExitCode::SUCCESS)
@@ -110,6 +112,49 @@ fn formatear(archivos: &[&str], escribir: bool) -> Result<ExitCode, String> {
         println!("todo estaba formateado");
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Revisa las herramientas que Culebra usa y dice cómo conseguir las que faltan.
+fn doctor() -> ExitCode {
+    let version = |programa: &str| -> Option<String> {
+        let salida = Command::new(programa).arg("--version").output().ok()?;
+        salida.status.success().then(|| {
+            String::from_utf8_lossy(&salida.stdout)
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_string()
+        })
+    };
+    println!("culebra {}", env!("CARGO_PKG_VERSION"));
+    let mut falta_lo_necesario = false;
+    let revisiones = [
+        ("rustc", "para compilar cualquier programa", true),
+        ("cargo", "para usar crates y crear módulos de Python", false),
+    ];
+    for (programa, para_que, necesario) in revisiones {
+        match version(programa) {
+            Some(version) => println!("  bien   {programa}: {version}"),
+            None => {
+                println!("  falta  {programa}, {para_que}");
+                falta_lo_necesario |= necesario;
+            }
+        }
+    }
+    let python = ["python3", "python"].into_iter().find_map(version);
+    match python {
+        Some(version) => println!("  bien   {version}"),
+        None => println!("  falta  Python, para traducir a Python y probar los módulos"),
+    }
+    if falta_lo_necesario {
+        println!(
+            "\nInstala Rust con rustup: https://rustup.rs\nEn Windows también hacen falta las herramientas de compilación de C++ de Visual Studio."
+        );
+        return ExitCode::FAILURE;
+    }
+    println!("\nTodo listo para compilar programas de Culebra.");
+    ExitCode::SUCCESS
 }
 
 fn explicar(archivo: &str) -> Result<ExitCode, String> {

@@ -40,7 +40,7 @@ Culebra traduce tu programa a Rust y deja que el compilador de Rust lo convierta
 - **Potencias** con `**`, como en Python: `2 ** 10`, `x ** 0.5`. Un exponente negativo con Enteros es un error (en Python daría un Decimal): escribe `decimal(2) ** -1`.
 - **Operaciones** como en Python: `/` siempre da `Decimal`, `//` redondea hacia abajo y `%` toma el signo del divisor. Un `Entero` se convierte solo a `Decimal` cuando se mezclan.
 - **Textos** con expresiones entre llaves: `"tengo {edad} años"`, y `{{` para una llave literal.
-- **Funciones integradas:** `imprimir`, `texto`, `entero`, `decimal`, `longitud` y `rango`.
+- **Funciones integradas:** `imprimir`, `texto`, `entero`, `decimal`, `longitud`, `rango` y `leer_línea()`, que lee una línea de la entrada y da `nada` cuando se termina.
 - **Listas:** `numeros = [3, 1, 2]`, `Lista[Texto]()` para una vacía, `numeros[0]`, `numeros[-1]`, `para n en numeros:`, `x en numeros`, y los métodos `agregar`, `sacar`, `insertar`, `ordenar`, `invertir`, `limpiar`, `copiar`, `posicion` y `contar`.
 - **Estructuras** con campos tipados, que se crean como una llamada (`Punto(1, 2)` o `Punto(z = 2, x = 1)`) y se leen y cambian con `p.x`.
 - **Métodos de Texto:** `minúsculas`, `mayúsculas`, `recortar`, `separar`, `reemplazar`, `empieza_con`, `termina_con`, `buscar`, `contar` y `unir`. También `texto[0]` y `para letra en texto:`.
@@ -52,11 +52,16 @@ Culebra traduce tu programa a Rust y deja que el compilador de Rust lo convierta
 - **Diccionarios** que recuerdan el orden de inserción, como en Python: `{"ana": 31}`, `Diccionario[Texto, Entero]()`, `d[clave]`, `clave en d`, `para clave, valor en d:` y los métodos `obtener`, `claves`, `valores`, `quitar`, `limpiar` y `copiar`.
 - **Comprensiones de lista:** `[n * n para n en rango(10) si n % 2 == 0]`.
 - **Ordenar con clave:** `palabras.ordenar(por = p => longitud(p), descendente = verdadero)`, estable como en Python. También `lista.tomar(n)`.
-- **Archivos:** `usar es::archivo` y luego `archivo.líneas(ruta)` o `archivo.leer(ruta)`.
-- **Argumentos del programa:** `usar es::sistema` y luego `sistema.argumentos()`, una `Lista[Texto]`.
+- **Archivos:** `usar es::archivo` y luego `archivo.leer(ruta)`, `archivo.líneas(ruta)`, `archivo.escribir(ruta, texto)`, `archivo.agregar(ruta, texto)`, `archivo.existe(ruta)` y `archivo.borrar(ruta)`.
+- **Sistema:** `usar es::sistema` y luego `sistema.argumentos()`, `sistema.variable(nombre)` (una variable de entorno, como `Opción[Texto]`) y `sistema.salir(código)`.
 - **Crates de Rust:** `usar rust::strsim "0.11"`, con las firmas de las funciones que usas debajo; se llaman como `strsim.levenshtein(a, b)`.
 - **Paralelismo automático:** un `para i en rango(...)` cuyas vueltas son independientes se reparte entre los núcleos sin que el programa diga nada. `para ... en secuencia:` lo impide.
-- **Errores al ejecutar en español:** división entre cero y desbordes de `Entero` detienen el programa con un mensaje claro, en lugar de dar un resultado equivocado.
+- **Errores al ejecutar en español, con su línea:** división entre cero, desbordes de `Entero` o un índice fuera de la lista detienen el programa con un mensaje claro y la línea donde pasó, en lugar de dar un resultado equivocado:
+
+  ```
+  error al ejecutar el programa: una suma dio un resultado que no cabe en un Entero
+   --> desborde.clb:4
+  ```
 
 Las palabras clave aceptan acento o no (`función` o `funcion`). Como `y`, `o` y `no` son palabras clave, no se pueden usar como nombres de variable.
 
@@ -66,13 +71,19 @@ El hito de la fase 2 se cumple: el programa de conteo de palabras del documento 
 
 La fase 3 también se cumple: los errores más comunes de principiante tienen un mensaje revisado y probado, y todos los programas de prueba dan la misma salida traducidos a Python. La fase 4 (propiedad) avanzó: movimientos por último uso, préstamos de lectura dentro y entre funciones, y paralelismo automático.
 
+## Instalación
+
+Culebra necesita [Rust](https://rustup.rs) instalado, porque usa `rustc` para crear el ejecutable. Después, una de estas:
+
+- **Binario publicado:** descarga el de tu sistema en [Releases](https://github.com/MathewLG/culebra/releases) y pon `culebra` en tu `PATH`.
+- **Con cargo:** `cargo install culebra-lang` (el nombre `culebra` ya estaba tomado en crates.io; el comando sigue siendo `culebra`).
+- **Desde el código:** `cargo install --path .` dentro de este repositorio.
+
+`culebra doctor` revisa que estén rustc, cargo y Python, y dice cómo instalar lo que falte.
+
 ## Uso
 
-Necesitas [Rust](https://rustup.rs) instalado: Culebra usa `rustc` para crear el ejecutable.
-
 ```
-cargo install --path .
-
 culebra correr programa.clb                 # compila y ejecuta
 culebra compilar programa.clb -o programa   # crea un ejecutable
 culebra ver-rust programa.clb               # muestra el Rust generado
@@ -239,3 +250,11 @@ CULEBRA_SEMILLA=42 cargo test --test aleatorios -- --nocapture  # repite un caso
 ```
 
 Un caso que falla se guarda en `target/casos-fallidos`. En CI, además, se mide la cobertura.
+
+## Contribuir
+
+Las reglas del proyecto y cómo preparar el entorno están en [CONTRIBUTING.md](CONTRIBUTING.md), y los cambios de cada versión en [CHANGELOG.md](CHANGELOG.md). Quien participe acepta el [código de conducta](CODE_OF_CONDUCT.md).
+
+## Licencia
+
+Culebra se publica bajo la licencia MIT o la Apache 2.0, a tu elección ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)), igual que Rust. Los programas que escribes en Culebra, y el código que Culebra genera a partir de ellos, son tuyos.

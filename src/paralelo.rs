@@ -14,6 +14,10 @@ use std::collections::{HashMap, HashSet};
 
 use crate::ir::{Expresion, FormaExpresion, FormaSentencia, Programa, Sentencia, Tipo};
 
+/// Las funciones de la biblioteca estándar que solo calculan con números y se pueden llamar
+/// desde cualquier hilo.
+const PURAS: &[&str] = &[];
+
 /// Lo que el generador necesita para repartir un ciclo.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
@@ -317,6 +321,19 @@ impl Revision<'_> {
             }
             FormaExpresion::Archivo { .. } => Err("usa archivos".to_string()),
             FormaExpresion::Argumentos => Err("lee los argumentos del programa".to_string()),
+            FormaExpresion::Biblioteca {
+                funcion,
+                argumentos,
+            } if PURAS.contains(&funcion.as_str()) => {
+                self.trabajo = true;
+                argumentos
+                    .iter()
+                    .try_for_each(|argumento| self.expresion(argumento, locales))
+            }
+            FormaExpresion::Biblioteca { funcion, .. } => Err(format!(
+                "llama a {}, que no solo calcula con números",
+                funcion.replacen('_', ".", 1)
+            )),
             FormaExpresion::Externa { modulo, .. } => Err(format!(
                 "llama al crate {modulo}, que podría no ser seguro entre hilos"
             )),

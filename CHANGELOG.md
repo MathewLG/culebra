@@ -1,0 +1,37 @@
+# Cambios
+
+Todos los cambios que se notan al usar Culebra. El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones siguen el [versionado semántico](https://semver.org/lang/es/): antes de la 1.0, una versión menor puede romper compatibilidad y lo dice aquí.
+
+## Sin publicar
+
+## [0.2.0] - 2026-12-04
+
+### Agregado
+
+- Los errores al ejecutar dicen la línea del programa donde ocurrieron (` --> programa.clb:4`), también en la traducción a Python y dentro de un ciclo repartido entre núcleos.
+- `archivo.escribir`, `archivo.agregar`, `archivo.existe` y `archivo.borrar`.
+- `leer_línea()`, que da `Opción[Texto]`: `nada` cuando se termina la entrada.
+- `sistema.variable(nombre)` y `sistema.salir(código)`.
+- `culebra doctor`, que revisa rustc, cargo y Python.
+- Licencia MIT o Apache 2.0, guía para contribuir, código de conducta y plantillas de issues.
+- Releases con binarios para Linux, macOS y Windows al publicar una etiqueta.
+
+### Cambiado
+
+- El paquete de crates.io se llama `culebra-lang`, porque `culebra` ya estaba tomado. El comando sigue siendo `culebra`.
+
+## [0.1.0] - 2026-12-04
+
+Las fases 0 a 6 del plan original, antes de llevar versiones.
+
+### Agregado
+
+- El lenguaje: Entero, Decimal, Texto, Booleano, listas, diccionarios, estructuras, enumeraciones con datos, `coincidir`, `Opción`, `Resultado` con `?`, comprensiones, textos con expresiones y `ordenar` con clave.
+- 35 errores de principiante con mensaje revisado, y avisos para las palabras de Python.
+- Traducción a Python con la misma salida.
+- Análisis de propiedad: movimientos por último uso, y préstamos de lectura y de escritura dentro de una función y entre funciones.
+- Paralelismo automático de ciclos independientes, `para ... en secuencia` y `culebra explicar`.
+- Crates de Rust con `usar rust::nombre "versión"`.
+- Módulos para Python con `culebra compilar --para python`.
+- `culebra formatear`.
+- Un compilador de Culebra escrito en Culebra que se compila a sí mismo (`autocompilador/`).

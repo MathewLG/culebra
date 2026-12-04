@@ -1,1 +1,2 @@
 error al ejecutar el programa: el índice 3 está fuera de la lista, que tiene 3 elementos
+ --> indice_fuera.clb:4
