@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{self, OperadorBinario, OperadorUnario};
-use crate::error::{Error, Posicion};
+use crate::error::{Error, LINEAS_POR_ARCHIVO, Posicion};
 use crate::ir::{self, FormaExpresion, FormaSentencia, Parte, Tipo};
 use crate::sugerencias;
 
@@ -45,6 +45,19 @@ type Campos = Vec<(String, Tipo)>;
 struct Definiciones {
     estructuras: HashMap<String, Campos>,
     enumeraciones: HashMap<String, Vec<(String, Campos)>>,
+    /// Dónde se define cada estructura y enumeración.
+    posiciones: HashMap<String, Posicion>,
+}
+
+/// "la línea 4", o "la línea 4 de geometria.clb" si la posición es de otro archivo del
+/// programa (ver `LINEAS_POR_ARCHIVO`).
+fn en_linea(posicion: Posicion, archivos: &[String]) -> String {
+    let indice = posicion.linea / LINEAS_POR_ARCHIVO;
+    let linea = posicion.linea % LINEAS_POR_ARCHIVO;
+    match archivos.get(indice) {
+        Some(archivo) if indice > 0 => format!("la línea {linea} de {archivo}"),
+        _ => format!("la línea {linea}"),
+    }
 }
 
 impl Definiciones {
@@ -62,7 +75,28 @@ pub fn revisar_modulo(programa: &ast::Programa) -> Result<ir::Programa, Error> {
     revisar_con(programa, false)
 }
 
+/// La enumeración que trae `usar es::json`, escrita en Culebra.
+const JSON: &str = "enumeración Json:
+    Nulo
+    Booleano(valor: Booleano)
+    Numero(valor: Decimal)
+    Texto(valor: Texto)
+    Lista(valores: Lista[Json])
+    Objeto(campos: Diccionario[Texto, Json])
+";
+
 fn revisar_con(programa: &ast::Programa, exige_principal: bool) -> Result<ir::Programa, Error> {
+    let usa_json = programa.usos.iter().any(|uso| uso.ruta == ["es", "json"]);
+    let mut con_json;
+    let programa = if usa_json {
+        con_json = programa.clone();
+        let tokens = crate::lexico::analizar(JSON).expect("la enumeración Json es válida");
+        let json = crate::sintactico::analizar(&tokens).expect("la enumeración Json es válida");
+        con_json.enumeraciones.extend(json.enumeraciones);
+        &con_json
+    } else {
+        programa
+    };
     let definiciones = revisar_definiciones(programa)?;
     let mut modulos = HashSet::new();
     let mut externos: HashMap<String, HashMap<String, Firma>> = HashMap::new();
@@ -92,13 +126,14 @@ fn revisar_con(programa: &ast::Programa, exige_principal: bool) -> Result<ir::Pr
                     "es::mate" => "mate",
                     "es::tiempo" => "tiempo",
                     "es::azar" => "azar",
+                    "es::json" => "json",
                     _ => {
                         return Err(Error::nuevo(
                             format!("no existe el módulo {ruta}"),
                             uso.posicion,
                         )
                         .con_ayuda(
-                            "los módulos son es::archivo, es::sistema, es::mate, es::tiempo, es::azar y los crates de Rust, como usar rust::strsim",
+                            "los módulos son es::archivo, es::sistema, es::mate, es::tiempo, es::azar, es::json y los crates de Rust, como usar rust::strsim",
                         ));
                     }
                 };
@@ -158,8 +193,8 @@ fn revisar_con(programa: &ast::Programa, exige_principal: bool) -> Result<ir::Pr
                 funcion.posicion,
             )
             .con_ayuda(format!(
-                "la primera definición está en la línea {}",
-                anterior.posicion.linea
+                "la primera definición está en {}",
+                en_linea(anterior.posicion, &programa.archivos)
             )));
         }
     }
@@ -186,6 +221,7 @@ fn revisar_con(programa: &ast::Programa, exige_principal: bool) -> Result<ir::Pr
         Some(_) => {}
     }
 
+    let modulos_importados: HashMap<String, usize> = programa.modulos.iter().cloned().collect();
     let mut funciones = Vec::new();
     for funcion in &programa.funciones {
         let firma = &firmas[&funcion.nombre];
@@ -194,6 +230,7 @@ fn revisar_con(programa: &ast::Programa, exige_principal: bool) -> Result<ir::Pr
             definiciones: &definiciones,
             modulos: &modulos,
             externos: &externos,
+            modulos_importados: &modulos_importados,
             retorno: firma.retorno.clone(),
             ambitos: vec![firma.parametros.iter().cloned().collect()],
             cerradas: HashMap::new(),
@@ -240,6 +277,8 @@ fn revisar_con(programa: &ast::Programa, exige_principal: bool) -> Result<ir::Pr
         .collect();
     Ok(ir::Programa {
         crates,
+        usa_json,
+        archivos: programa.archivos.clone(),
         estructuras,
         enumeraciones,
         funciones,
@@ -252,6 +291,7 @@ fn revisar_definiciones(programa: &ast::Programa) -> Result<Definiciones, Error>
     let mut definiciones = Definiciones {
         estructuras: HashMap::new(),
         enumeraciones: HashMap::new(),
+        posiciones: HashMap::new(),
     };
     let mut posiciones: HashMap<&str, Posicion> = HashMap::new();
     let nombres = programa
@@ -274,8 +314,8 @@ fn revisar_definiciones(programa: &ast::Programa) -> Result<Definiciones, Error>
         if let Some(anterior) = posiciones.insert(nombre, posicion) {
             return Err(
                 Error::nuevo(format!("el tipo '{nombre}' ya existe"), posicion).con_ayuda(format!(
-                    "la primera definición está en la línea {}",
-                    anterior.linea
+                    "la primera definición está en {}",
+                    en_linea(anterior, &programa.archivos)
                 )),
             );
         }
@@ -314,6 +354,10 @@ fn revisar_definiciones(programa: &ast::Programa) -> Result<Definiciones, Error>
             .enumeraciones
             .insert(enumeracion.nombre.clone(), variantes);
     }
+    definiciones.posiciones = posiciones
+        .into_iter()
+        .map(|(nombre, posicion)| (nombre.to_string(), posicion))
+        .collect();
     Ok(definiciones)
 }
 
@@ -343,6 +387,8 @@ struct Firma {
 
 struct Revisor<'a> {
     firmas: &'a HashMap<String, Firma>,
+    /// Los módulos importados, con el número de su archivo.
+    modulos_importados: &'a HashMap<String, usize>,
     definiciones: &'a Definiciones,
     /// Los módulos traídos con `usar`.
     modulos: &'a HashSet<String>,
@@ -1629,6 +1675,17 @@ impl Revisor<'_> {
                     },
                 });
             }
+            if let Some(firma) = self.firmas.get(nombre)
+                && nombre.starts_with('_')
+                && firma.posicion.linea / LINEAS_POR_ARCHIVO != posicion.linea / LINEAS_POR_ARCHIVO
+            {
+                return Err(
+                    Error::nuevo(format!("'{nombre}' es privada de su módulo"), posicion)
+                        .con_ayuda(
+                            "un nombre que empieza con _ solo se usa en el archivo que lo define",
+                        ),
+                );
+            }
             let Some(firma) = self.firmas.get(nombre) else {
                 // Una función del programa con el mismo nombre gana, como en Python.
                 if let Some(integrada) = self.integrada(nombre, argumentos, posicion)? {
@@ -1998,6 +2055,28 @@ impl Revisor<'_> {
             return self.variante(&enumeracion, nombre, Some(argumentos), posicion);
         }
         if let ast::Expresion::Variable { nombre: modulo, .. } = objeto
+            && let Some(indice) = self.modulos_importados.get(modulo).copied()
+            && self.buscar(modulo).is_none()
+        {
+            let definida_ahi = |linea: usize| linea / LINEAS_POR_ARCHIVO == indice;
+            let en_modulo = self
+                .firmas
+                .get(nombre)
+                .is_some_and(|firma| definida_ahi(firma.posicion.linea))
+                || self
+                    .definiciones
+                    .posiciones
+                    .get(nombre)
+                    .is_some_and(|p| definida_ahi(p.linea));
+            if !en_modulo {
+                return Err(Error::nuevo(
+                    format!("el módulo {modulo} no tiene '{nombre}'"),
+                    posicion,
+                ));
+            }
+            return self.llamada(nombre, argumentos, posicion, None);
+        }
+        if let ast::Expresion::Variable { nombre: modulo, .. } = objeto
             && let Some(funciones) = self.externos.get(modulo)
             && self.buscar(modulo).is_none()
         {
@@ -2043,7 +2122,7 @@ impl Revisor<'_> {
             });
         }
         if let ast::Expresion::Variable { nombre: modulo, .. } = objeto
-            && matches!(modulo.as_str(), "mate" | "tiempo" | "azar")
+            && matches!(modulo.as_str(), "mate" | "tiempo" | "azar" | "json")
             && self.modulos.contains(modulo)
             && self.buscar(modulo).is_none()
         {
@@ -2319,7 +2398,7 @@ impl Revisor<'_> {
     ) -> Result<Option<ir::Expresion>, Error> {
         if !matches!(
             nombre,
-            "max" | "min" | "abs" | "suma" | "redondear" | "ordenado"
+            "max" | "min" | "abs" | "suma" | "redondear" | "ordenado" | "afirmar"
         ) {
             return Ok(None);
         }
@@ -2380,6 +2459,22 @@ impl Revisor<'_> {
                 };
                 let funcion = if nombre == "max" { "maximo" } else { "minimo" };
                 llamada(funcion, tipo, vec![lista])
+            }
+            ("afirmar", 1 | 2) => {
+                if valores[0].tipo != Tipo::Booleano
+                    || valores.get(1).is_some_and(|m| m.tipo != Tipo::Texto)
+                {
+                    return Err(Error::nuevo(
+                        "afirmar recibe una condición y, si quieres, un mensaje: afirmar(x > 0, \"x debe ser positivo\")",
+                        posicion,
+                    ));
+                }
+                let funcion = if cantidad == 1 {
+                    "afirmar"
+                } else {
+                    "afirmar_con"
+                };
+                llamada(funcion, Tipo::Nada, valores)
             }
             ("abs", 1) => match valores[0].tipo {
                 Tipo::Entero => llamada("abs_entero", Tipo::Entero, valores),
@@ -2495,12 +2590,21 @@ impl Revisor<'_> {
             ("azar", "semilla") => (vec![entero], Tipo::Nada),
             ("azar", "entero") => (vec![entero.clone(), entero.clone()], entero),
             ("azar", "decimal") => (vec![], decimal),
+            ("json", "leer") => (
+                vec![Tipo::Texto],
+                Tipo::Resultado(
+                    Box::new(Tipo::Enumeracion("Json".to_string())),
+                    Box::new(Tipo::Texto),
+                ),
+            ),
+            ("json", "escribir") => (vec![Tipo::Enumeracion("Json".to_string())], Tipo::Texto),
             _ => {
                 let funciones = match modulo {
                     "mate" => {
                         "raíz, piso, techo, seno, coseno, tangente, exp, log, log10, y las constantes PI y E"
                     }
                     "tiempo" => "ahora, reloj, dormir",
+                    "json" => "leer, escribir",
                     _ => "semilla, entero, decimal, elegir, barajar",
                 };
                 return Err(Error::nuevo(

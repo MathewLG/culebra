@@ -55,10 +55,23 @@ impl Analizador<'_> {
         let mut estructuras = Vec::new();
         let mut enumeraciones = Vec::new();
         let mut usos = Vec::new();
+        let mut importaciones = Vec::new();
         loop {
             match self.ver().tipo {
                 Tipo::Fin => break,
                 Tipo::NuevaLinea => self.avanzar(),
+                // `importar` no es palabra reservada: solo cuenta al principio de una línea
+                // de nivel superior, seguida de un nombre.
+                Tipo::Identificador(ref palabra)
+                    if palabra == "importar"
+                        && matches!(self.ver_siguiente().tipo, Tipo::Identificador(_)) =>
+                {
+                    self.avanzar();
+                    let posicion = self.ver().posicion;
+                    let modulo = self.nombre("el nombre del módulo")?;
+                    self.esperar(Tipo::NuevaLinea, "el fin de la línea de importar")?;
+                    importaciones.push((modulo, posicion));
+                }
                 Tipo::Funcion => funciones.push(self.funcion()?),
                 Tipo::Estructura => estructuras.push(self.estructura()?),
                 Tipo::Identificador(ref nombre)
@@ -136,6 +149,9 @@ impl Analizador<'_> {
             }
         }
         Ok(Programa {
+            importaciones,
+            modulos: Vec::new(),
+            archivos: Vec::new(),
             usos,
             estructuras,
             enumeraciones,
@@ -278,7 +294,14 @@ impl Analizador<'_> {
 
     fn tipo_escrito(&mut self) -> Result<TipoEscrito, Error> {
         let posicion = self.ver().posicion;
-        let nombre = self.nombre("un tipo, como Entero o Texto")?;
+        let mut nombre = self.nombre("un tipo, como Entero o Texto")?;
+        // `geometria.Punto`: los tipos de un módulo importado también se nombran sin él.
+        if self.ver().tipo == Tipo::Punto
+            && matches!(self.ver_siguiente().tipo, Tipo::Identificador(_))
+        {
+            self.avanzar();
+            nombre = self.nombre("el nombre del tipo")?;
+        }
         let argumentos = self.argumentos_de_tipo()?;
         Ok(TipoEscrito {
             nombre,

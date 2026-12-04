@@ -61,6 +61,12 @@ impl Tipo {
 pub struct Programa {
     /// Los crates de Rust que usa el programa: si hay alguno, se compila con cargo.
     pub crates: Vec<Crate>,
+    /// Si el programa usa `es::json`: el generador agrega entonces su apoyo, que nombra la
+    /// enumeración `Json`.
+    pub usa_json: bool,
+    /// Los nombres de los archivos del programa, el principal primero (ver
+    /// `error::LINEAS_POR_ARCHIVO`). Vacío si el programa es de un solo archivo.
+    pub archivos: Vec<String>,
     pub estructuras: Vec<Estructura>,
     pub enumeraciones: Vec<Enumeracion>,
     pub funciones: Vec<Funcion>,

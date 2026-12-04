@@ -1,0 +1,18 @@
+objeto con 6 campos
+{"nombre": "Ñandú", "edad": 3.0, "pesos": [1.5, -2000.0, 1e+16], "activo": true, "nada": null, "esc": "a\"b\\c\né😀"}
+nombre texto Ñandú
+edad número 3.0
+pesos lista de 3
+activo booleano verdadero
+nada nulo
+esc texto a"b\c
+é😀
+error('el texto no es JSON válido')
+error('el texto no es JSON válido')
+error('el texto no es JSON válido')
+error('el texto no es JSON válido')
+error('el texto no es JSON válido')
+error('el texto no es JSON válido')
+error('el texto no es JSON válido')
+[1.0, "tab\t", {"k": null}]
+ok(Json.Lista(valores=[])) ok(Json.Numero(valor=nan)) ok(Json.Numero(valor=0.0))

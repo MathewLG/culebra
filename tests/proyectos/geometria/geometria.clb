@@ -1,0 +1,12 @@
+estructura Punto:
+    x: Decimal
+    norte: Decimal
+
+función distancia(a: Punto, b: Punto) -> Decimal:
+    regresa _cuadrado(a.x - b.x) + _cuadrado(a.norte - b.norte)
+
+función _cuadrado(v: Decimal) -> Decimal:
+    regresa v * v
+
+función dividir(a: Entero, b: Entero) -> Entero:
+    regresa a // b

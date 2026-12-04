@@ -1,0 +1,37 @@
+usar es::json
+
+función describir(valor: Json) -> Texto:
+    coincidir valor:
+        caso Json.Objeto(campos):
+            regresa "objeto con {longitud(campos)} campos"
+        caso Json.Lista(valores):
+            regresa "lista de {longitud(valores)}"
+        caso Json.Numero(n):
+            regresa "número {n}"
+        caso Json.Texto(t):
+            regresa "texto {t}"
+        caso Json.Booleano(b):
+            regresa "booleano {b}"
+        caso Json.Nulo:
+            regresa "nulo"
+
+función principal():
+    texto = "{{\"nombre\": \"Ñandú\", \"edad\": 3, \"pesos\": [1.5, -2e3, 1e16], \"activo\": true, \"nada\": null, \"esc\": \"a\\\"b\\\\c\\n\\u00e9\\ud83d\\ude00\"}}"
+    resultado = json.leer(texto)
+    coincidir resultado:
+        caso ok(valor):
+            imprimir(describir(valor))
+            imprimir(json.escribir(valor))
+            coincidir valor:
+                caso Json.Objeto(campos):
+                    para clave en campos:
+                        imprimir(clave, describir(campos[clave]))
+                caso _:
+                    imprimir("no era objeto")
+        caso error(mensaje):
+            imprimir("error:", mensaje)
+
+    para malo en ["", "[1,]", "{{'a': 1}}", "01", "[1] x", "nul", "\"sin cerrar"]:
+        imprimir(json.leer(malo))
+    imprimir(json.escribir(Json.Lista([Json.Numero(1), Json.Texto("tab\t"), Json.Objeto({"k": Json.Nulo})])))
+    imprimir(json.leer(" [ ] "), json.leer("NaN"), json.leer("-0"))

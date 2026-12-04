@@ -1,0 +1,7 @@
+importar otro
+
+función doble(n: Entero) -> Entero:
+    regresa n * 2
+
+función principal():
+    imprimir(doble(2))

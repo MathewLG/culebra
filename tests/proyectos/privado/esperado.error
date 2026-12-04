@@ -1,0 +1,6 @@
+error: '_secreto' es privada de su módulo
+ --> tests/proyectos/privado/principal.clb:4:14
+  |
+4 |     imprimir(_secreto())
+  |              ^
+  = ayuda: un nombre que empieza con _ solo se usa en el archivo que lo define

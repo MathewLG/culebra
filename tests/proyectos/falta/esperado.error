@@ -1,0 +1,5 @@
+error: no pude leer el módulo no_existe (tests/proyectos/falta/no_existe.clb): no existe
+ --> tests/proyectos/falta/principal.clb:1:10
+  |
+1 | importar no_existe
+  |          ^

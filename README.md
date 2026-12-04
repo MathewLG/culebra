@@ -116,6 +116,48 @@ En cálculo numérico, Culebra ya cumple la meta del proyecto: al menos 20 veces
 
 **La métrica del proyecto** es qué parte de las lecturas de valores compartidos (textos, listas, estructuras) todavía copia un `Rc`. El análisis de propiedad mueve el valor en su última lectura y lo presta donde solo se lee, también entre funciones: un parámetro que la función solo lee o modifica por dentro (`p.x += 1`, `lista[i] = v`) se recibe como `&T`, y la lista que recorre un `para` se presta durante todo el ciclo. En todos los programas de prueba, **2.5%** de las lecturas se cuentan con `Rc`: de 394 lecturas, 25 se mueven, 359 se prestan y 10 se cuentan. La meta era bajar de 5%. Las que quedan son, sobre todo, alias que Python también comparte (`b = a`) y valores que se guardan dentro de otro. `culebra estadisticas programa.clb` da la cifra para un programa.
 
+## Proyectos, módulos y pruebas
+
+`culebra nuevo saludo` crea un proyecto:
+
+```
+saludo/
+  culebra.toml          # nombre, versión, edición y versiones de los crates
+  src/principal.clb
+```
+
+Dentro de la carpeta, `culebra correr`, `culebra compilar` y `culebra probar` no necesitan el nombre del archivo.
+
+**Módulos:** `importar geometria` trae `geometria.clb` de la misma carpeta. Sus funciones y tipos se usan con el nombre del módulo (`geometria.distancia(p, q)`, `geometria.Punto(0, 0)`) o sin él. Lo que empieza con `_` es privado del archivo que lo define. Un error al ejecutar dice en qué archivo pasó:
+
+```
+error al ejecutar el programa: división entre cero
+ --> geometria.clb:12
+```
+
+**Pruebas:** `culebra probar` corre cada función `prueba_*` y usa `afirmar(condición)` o `afirmar(condición, "mensaje")`:
+
+```
+función prueba_promedio():
+    afirmar(promedio([2.0, 4.0]) == 3.0)
+```
+
+```
+bien    prueba_promedio
+FALLÓ   prueba_vacio: la afirmación falló: el promedio de nada es cero
+         --> principal.clb:13
+
+2 pruebas: 1 bien, 1 falló
+```
+
+**Crates en el manifiesto:** la sección `[crates]` de `culebra.toml` fija la versión de cada crate, y `usar rust::strsim` sin versión toma la de ahí. Las versiones exactas que elige cargo quedan en `culebra.lock`, para que el proyecto se construya igual en otra máquina.
+
+## Editor
+
+`editores/vscode` tiene la extensión de Visual Studio Code: colores para `.clb` y, a través de `culebra lsp`, los errores marcados mientras escribes, formato, ir a la definición (también en otro archivo), la firma al pasar el cursor y completado. Cómo instalarla está en [su README](editores/vscode/README.md).
+
+`culebra lsp` habla el protocolo de lenguaje (LSP) por la entrada y salida estándar, así que también sirve en Neovim, Helix, Zed o cualquier editor que lo soporte: configúralo para archivos `*.clb` con la orden `culebra lsp`.
+
 ## Biblioteca estándar
 
 Todo lo de esta sección da la misma salida compilado y traducido a Python.
@@ -140,6 +182,21 @@ imprimir("{nombre:>10}|{n:05d}")
 | `es::mate` | `raíz`, `piso`, `techo`, `seno`, `coseno`, `tangente`, `exp`, `log`, `log10`, `PI`, `E` |
 | `es::tiempo` | `ahora`, `reloj`, `dormir` |
 | `es::azar` | `semilla`, `entero`, `decimal`, `elegir`, `barajar` |
+| `es::json` | `leer` (da `Resultado[Json, Texto]`), `escribir` |
+
+`usar es::json` trae la enumeración `Json` (`Nulo`, `Booleano`, `Numero`, `Texto`, `Lista`, `Objeto`), que se revisa con `coincidir`:
+
+```
+coincidir json.leer(texto):
+    caso ok(valor):
+        coincidir valor:
+            caso Json.Objeto(campos):
+                imprimir(json.escribir(campos["nombre"]))
+            caso _:
+                imprimir("no es un objeto")
+    caso error(mensaje):
+        imprimir(mensaje)
+```
 
 `es::azar` usa el mismo generador que Python (Mersenne Twister): con la misma `azar.semilla(n)`, un programa saca los mismos números compilado y en Python.
 
