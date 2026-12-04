@@ -62,7 +62,12 @@ fn los_proyectos_de_varios_archivos_dan_la_salida_esperada() {
                 carpeta.file_name().unwrap().to_string_lossy()
             ));
             fs::write(&script, &traduccion.stdout).unwrap();
-            let en_python = Command::new(python).arg(&script).output().unwrap();
+            let en_python = Command::new(python)
+                .arg(&script)
+                .env("PYTHONIOENCODING", "utf-8")
+                .env("PYTHONUTF8", "1")
+                .output()
+                .unwrap();
             let _ = fs::remove_file(&script);
             if limpio(&en_python.stdout) != salida || limpio(&en_python.stderr) != error {
                 fallas.push(format!(

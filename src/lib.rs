@@ -120,14 +120,15 @@ fn cargar_archivo(
         let mensaje = match &importado_en {
             Some((modulo, _)) => format!(
                 "no pude leer el módulo {modulo} ({}): {motivo}",
-                ruta.display()
+                ruta.display().to_string().replace('\\', "/")
             ),
             None => format!("no pude leer {}: {motivo}", ruta.display()),
         };
         Error::nuevo(mensaje, lugar)
     })?;
     let indice = fuentes.archivos.len();
-    let nombre_visible = ruta.display().to_string();
+    // Con `/` también en Windows, para que el mensaje sea el mismo en todos los sistemas.
+    let nombre_visible = ruta.display().to_string().replace('\\', "/");
     let texto = normalizar(&texto);
     fuentes.archivos.push((nombre_visible, texto.clone()));
     programa.archivos.push(
