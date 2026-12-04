@@ -139,6 +139,7 @@ pub fn revisar(programa: &ast::Programa) -> Result<ir::Programa, Error> {
             ambitos: vec![firma.parametros.iter().cloned().collect()],
             cerradas: HashMap::new(),
             ciclos: 0,
+            usa_probar: false,
         };
         let cuerpo = revisor.bloque_sin_ambito(&funcion.cuerpo)?;
         if firma.retorno != Tipo::Nada && !siempre_regresa(&cuerpo) {
@@ -157,6 +158,7 @@ pub fn revisar(programa: &ast::Programa) -> Result<ir::Programa, Error> {
             parametros: firma.parametros.clone(),
             retorno: firma.retorno.clone(),
             cuerpo,
+            usa_probar: revisor.usa_probar,
         });
     }
 
@@ -290,6 +292,7 @@ struct Revisor<'a> {
     /// cuando alguien las usa fuera de él.
     cerradas: HashMap<String, Tipo>,
     ciclos: usize,
+    usa_probar: bool,
 }
 
 impl Revisor<'_> {
@@ -1332,6 +1335,7 @@ impl Revisor<'_> {
                         ));
                     }
                 };
+                self.usa_probar = true;
                 (tipo, FormaExpresion::Probar(Box::new(valor)))
             }
             ast::Expresion::Construir {

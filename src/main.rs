@@ -9,6 +9,7 @@ Uso:
   culebra correr <archivo.clb>                 compila y ejecuta el programa
   culebra compilar <archivo.clb> [-o <salida>]   crea un ejecutable
   culebra ver-rust <archivo.clb>               muestra el código Rust generado
+  culebra traducir --a python <archivo.clb>    traduce el programa a Python
   culebra --version                            muestra la versión
   culebra ayuda                                muestra esta ayuda
 ";
@@ -30,6 +31,14 @@ fn main() -> ExitCode {
             print!("{rust}");
             ExitCode::SUCCESS
         }),
+        ["traducir", "--a", "python", archivo] => a_python(archivo).map(|python| {
+            print!("{python}");
+            ExitCode::SUCCESS
+        }),
+        ["traducir", ..] => Err(
+            "por ahora Culebra solo traduce a Python: culebra traducir --a python <archivo.clb>"
+                .to_string(),
+        ),
         ["--version"] | ["-V"] => {
             println!("culebra {}", env!("CARGO_PKG_VERSION"));
             Ok(ExitCode::SUCCESS)
@@ -48,6 +57,17 @@ fn main() -> ExitCode {
         }
         ExitCode::FAILURE
     })
+}
+
+fn a_python(archivo: &str) -> Result<String, String> {
+    let fuente =
+        fs::read_to_string(archivo).map_err(|e| format!("error: no pude leer {archivo}: {e}"))?;
+    let fuente = culebra::normalizar(&fuente);
+    let nombre = Path::new(archivo)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| archivo.to_string());
+    culebra::traducir_a_python(&fuente, &nombre).map_err(|error| error.mostrar(&fuente, archivo))
 }
 
 fn traducir(archivo: &str) -> Result<String, String> {

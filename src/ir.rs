@@ -97,6 +97,8 @@ pub struct Funcion {
     pub parametros: Vec<(String, Tipo)>,
     pub retorno: Tipo,
     pub cuerpo: Vec<Sentencia>,
+    /// Si el cuerpo usa `?`, que regresa de la función a mitad de una expresión.
+    pub usa_probar: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

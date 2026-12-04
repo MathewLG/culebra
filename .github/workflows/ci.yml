@@ -17,11 +17,16 @@ jobs:
       # En CI se generan más casos al azar que en una ejecución local.
       CULEBRA_ALEATORIOS: "60"
       CULEBRA_ITERACIONES: "20000"
+      # Las pruebas diferenciales comparan cada programa con su traducción a Python.
+      CULEBRA_EXIGIR_PYTHON: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Formato
         run: cargo fmt --check
       - name: Clippy
@@ -44,6 +49,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: llvm-tools-preview
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - uses: taiki-e/install-action@cargo-llvm-cov
       - name: Medir cobertura
         run: |
