@@ -309,6 +309,177 @@ def _archivo_leer(ruta):
     _falla(f"no pude leer el archivo '{ruta}': {motivo}")
 
 
+def _formatear(valor, formato):
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        return format(_texto(valor), formato)
+    return format(valor, formato)
+
+
+def _maximo(lista):
+    if not lista:
+        _falla("max de una lista vacía")
+    return max(lista)
+
+
+def _minimo(lista):
+    if not lista:
+        _falla("min de una lista vacía")
+    return min(lista)
+
+
+def _abs_entero(n):
+    return _entero(abs(n), "abs")
+
+
+def _abs_decimal(x):
+    return abs(x)
+
+
+def _suma_enteros(lista):
+    total = 0
+    for n in lista:
+        total = _sumar(total, n)
+    return total
+
+
+def _suma_decimales(lista):
+    total = 0.0
+    for x in lista:
+        total += x
+    return total
+
+
+def _redondear(x):
+    import math
+    if math.isnan(x) or math.isinf(x):
+        _falla("este Decimal no cabe en un Entero")
+    return _a_entero(float(round(x)))
+
+
+def _redondear_a(x, digitos):
+    if digitos < 0:
+        _falla("redondear no acepta un número negativo de dígitos")
+    return round(x, digitos)
+
+
+def _ordenado(lista):
+    return sorted(lista)
+
+
+def _mate_pi():
+    import math
+    return math.pi
+
+
+def _mate_e():
+    import math
+    return math.e
+
+
+def _mate_raiz(x):
+    import math
+    if x < 0:
+        _falla("no existe la raíz de un número negativo")
+    return math.sqrt(x)
+
+
+def _mate_piso(x):
+    import math
+    if math.isnan(x) or math.isinf(x):
+        _falla("este Decimal no cabe en un Entero")
+    return _a_entero(float(math.floor(x)))
+
+
+def _mate_techo(x):
+    import math
+    if math.isnan(x) or math.isinf(x):
+        _falla("este Decimal no cabe en un Entero")
+    return _a_entero(float(math.ceil(x)))
+
+
+def _mate_seno(x):
+    import math
+    return math.sin(x)
+
+
+def _mate_coseno(x):
+    import math
+    return math.cos(x)
+
+
+def _mate_tangente(x):
+    import math
+    return math.tan(x)
+
+
+def _mate_exp(x):
+    import math
+    try:
+        return math.exp(x)
+    except OverflowError:
+        _falla("exp dio un resultado demasiado grande para un Decimal")
+
+
+def _mate_log(x):
+    import math
+    if x <= 0:
+        _falla("el logaritmo solo existe para números positivos")
+    return math.log(x)
+
+
+def _mate_log10(x):
+    import math
+    if x <= 0:
+        _falla("el logaritmo solo existe para números positivos")
+    return math.log10(x)
+
+
+def _tiempo_ahora():
+    import time
+    return time.time()
+
+
+def _tiempo_reloj():
+    import time
+    return time.perf_counter()
+
+
+def _tiempo_dormir(segundos):
+    import time
+    if not segundos >= 0:
+        _falla("dormir no recibe un tiempo negativo")
+    time.sleep(segundos)
+
+
+def _azar_semilla(semilla):
+    import random
+    random.seed(semilla)
+
+
+def _azar_entero(minimo, maximo):
+    import random
+    if maximo < minimo:
+        _falla("azar.entero necesita que el mínimo no pase del máximo")
+    return random.randint(minimo, maximo)
+
+
+def _azar_decimal():
+    import random
+    return random.random()
+
+
+def _azar_elegir(lista):
+    import random
+    if not lista:
+        _falla("no se puede elegir de una lista vacía")
+    return random.choice(lista)
+
+
+def _azar_barajar(lista):
+    import random
+    random.shuffle(lista)
+
+
 def _archivo_guardar(ruta, texto, modo):
     try:
         with open(ruta, modo, encoding="utf-8", newline="") as archivo:

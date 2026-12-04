@@ -1,0 +1,30 @@
+usar es::mate
+usar es::tiempo
+usar es::azar
+
+# Una función del programa gana sobre la integrada del mismo nombre.
+función abs(n: Entero) -> Texto:
+    regresa "mía"
+
+función principal():
+    numeros = [4, -7, 12, 0]
+    imprimir(max(numeros), min(numeros), max(3, 9, 2), min("pera", "manzana"))
+    imprimir(suma(numeros), suma([0.1, 0.2, 0.3]), suma(Lista[Decimal]()))
+    imprimir(abs(5), ordenado(numeros), numeros)
+    imprimir(redondear(2.5), redondear(3.5), redondear(-0.5), redondear(7), redondear(2.675, 2), redondear(1234.5678, 1))
+
+    imprimir(mate.raíz(2), mate.piso(-2.5), mate.techo(2.1), mate.PI, mate.E)
+    imprimir(mate.seno(1), mate.coseno(1), mate.tangente(0.5), mate.exp(1), mate.log(10), mate.log10(1000))
+
+    azar.semilla(7)
+    tiradas = [azar.entero(1, 6) para i en rango(10)]
+    imprimir(tiradas, azar.decimal())
+    cartas = ["as", "rey", "reina", "jota", "diez"]
+    azar.barajar(cartas)
+    imprimir(cartas, azar.elegir(cartas), azar.entero(-5, 5), azar.entero(0, 10_000_000_000))
+
+    inicio = tiempo.reloj()
+    tiempo.dormir(0.01)
+    imprimir(tiempo.reloj() - inicio >= 0.01, tiempo.ahora() > 1_700_000_000)
+
+    imprimir(max(Lista[Entero]()))

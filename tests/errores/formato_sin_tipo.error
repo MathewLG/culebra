@@ -1,0 +1,6 @@
+error: el formato '.2' no sirve para un Decimal: con precisión hace falta el tipo: .2f para dos decimales
+ --> tests/errores/formato_sin_tipo.clb:3:30
+  |
+3 |     imprimir("cuesta {precio:.2}")
+  |                              ^
+  = ayuda: el formato es como en Python: {x:.2f}, {x:>8}, {n:,}, {p:.1%}

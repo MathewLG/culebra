@@ -1,0 +1,6 @@
+error: el formato '.2f' no sirve para un Texto: los formatos f, e y % son para números
+ --> tests/errores/formato_de_numero_en_texto.clb:3:28
+  |
+3 |     imprimir("hola {nombre:.2f}")
+  |                            ^
+  = ayuda: el formato es como en Python: {x:.2f}, {x:>8}, {n:,}, {p:.1%}

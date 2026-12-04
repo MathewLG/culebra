@@ -1,0 +1,6 @@
+error: los valores de max deben ser del mismo tipo: números o textos
+ --> tests/errores/max_con_tipos_mezclados.clb:2:14
+  |
+2 |     imprimir(max(1, 2.5))
+  |              ^
+  = ayuda: para mezclar Enteros y Decimales, convierte los Enteros con decimal(x)

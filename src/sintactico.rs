@@ -852,7 +852,19 @@ impl Analizador<'_> {
                     .map(|parte| match parte {
                         lexico::ParteTexto::Literal(texto) => Ok(ParteTexto::Literal(texto)),
                         lexico::ParteTexto::Expresion { fuente, posicion } => {
-                            expresion_incrustada(&fuente, posicion).map(ParteTexto::Expresion)
+                            match separar_formato(&fuente) {
+                                Some((expresion, formato)) => {
+                                    let lugar = Posicion {
+                                        linea: posicion.linea,
+                                        columna: posicion.columna + expresion.chars().count() + 1,
+                                    };
+                                    expresion_incrustada(expresion, posicion).map(|e| {
+                                        ParteTexto::Formateada(e, formato.to_string(), lugar)
+                                    })
+                                }
+                                None => expresion_incrustada(&fuente, posicion)
+                                    .map(ParteTexto::Expresion),
+                            }
                         }
                     })
                     .collect::<Result<_, _>>()?;
@@ -1068,6 +1080,31 @@ impl Analizador<'_> {
 }
 
 /// Lee la expresión que va entre llaves dentro de un texto.
+/// Separa `x:.2f` en la expresión y su formato: en el primer `:` fuera de paréntesis,
+/// corchetes y textos, sin contar `::`.
+fn separar_formato(fuente: &str) -> Option<(&str, &str)> {
+    let mut profundidad = 0i32;
+    let mut en_texto = false;
+    let bytes = fuente.as_bytes();
+    for (i, c) in fuente.char_indices() {
+        match c {
+            '"' => en_texto = !en_texto,
+            _ if en_texto => {}
+            '(' | '[' | '{' => profundidad += 1,
+            ')' | ']' | '}' => profundidad -= 1,
+            ':' if profundidad == 0 => {
+                let pegado = |j: usize| bytes.get(j) == Some(&b':');
+                if pegado(i + 1) || (i > 0 && pegado(i - 1)) {
+                    continue;
+                }
+                return Some((&fuente[..i], &fuente[i + 1..]));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 fn expresion_incrustada(fuente: &str, posicion: Posicion) -> Result<Expresion, Error> {
     let tokens = lexico::analizar_fragmento(fuente, posicion)?;
     let mut analizador = Analizador {

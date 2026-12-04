@@ -16,7 +16,23 @@ use crate::ir::{Expresion, FormaExpresion, FormaSentencia, Programa, Sentencia, 
 
 /// Las funciones de la biblioteca estándar que solo calculan con números y se pueden llamar
 /// desde cualquier hilo.
-const PURAS: &[&str] = &[];
+const PURAS: &[&str] = &[
+    "abs_entero",
+    "abs_decimal",
+    "redondear",
+    "redondear_a",
+    "mate_pi",
+    "mate_e",
+    "mate_raiz",
+    "mate_piso",
+    "mate_techo",
+    "mate_seno",
+    "mate_coseno",
+    "mate_tangente",
+    "mate_exp",
+    "mate_log",
+    "mate_log10",
+];
 
 /// Lo que el generador necesita para repartir un ciclo.
 #[derive(Debug, Clone, PartialEq)]

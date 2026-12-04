@@ -116,6 +116,33 @@ En cálculo numérico, Culebra ya cumple la meta del proyecto: al menos 20 veces
 
 **La métrica del proyecto** es qué parte de las lecturas de valores compartidos (textos, listas, estructuras) todavía copia un `Rc`. El análisis de propiedad mueve el valor en su última lectura y lo presta donde solo se lee, también entre funciones: un parámetro que la función solo lee o modifica por dentro (`p.x += 1`, `lista[i] = v`) se recibe como `&T`, y la lista que recorre un `para` se presta durante todo el ciclo. En todos los programas de prueba, **2.5%** de las lecturas se cuentan con `Rc`: de 394 lecturas, 25 se mueven, 359 se prestan y 10 se cuentan. La meta era bajar de 5%. Las que quedan son, sobre todo, alias que Python también comparte (`b = a`) y valores que se guardan dentro de otro. `culebra estadisticas programa.clb` da la cifra para un programa.
 
+## Biblioteca estándar
+
+Todo lo de esta sección da la misma salida compilado y traducido a Python.
+
+**Funciones integradas:** `max` y `min` (de una lista o de varios valores del mismo tipo), `abs`, `suma` (de una lista de números), `redondear(x)` y `redondear(x, dígitos)` (al par más cercano en los empates, como `round` de Python), `ordenado(lista)` (una lista nueva) y `leer_línea()`. Si tu programa define una función con el mismo nombre, gana la tuya.
+
+**Formato en los textos**, con el mismo mini lenguaje de Python:
+
+```
+imprimir("{precio:.2f}")        # 3.14
+imprimir("{poblacion:,}")       # 1,234,567
+imprimir("{avance:.1%}")        # 25.6%
+imprimir("{nombre:>10}|{n:05d}")
+```
+
+**Módulos:**
+
+| Módulo | Funciones |
+|---|---|
+| `es::archivo` | `leer`, `líneas`, `escribir`, `agregar`, `existe`, `borrar` |
+| `es::sistema` | `argumentos`, `variable`, `salir` |
+| `es::mate` | `raíz`, `piso`, `techo`, `seno`, `coseno`, `tangente`, `exp`, `log`, `log10`, `PI`, `E` |
+| `es::tiempo` | `ahora`, `reloj`, `dormir` |
+| `es::azar` | `semilla`, `entero`, `decimal`, `elegir`, `barajar` |
+
+`es::azar` usa el mismo generador que Python (Mersenne Twister): con la misma `azar.semilla(n)`, un programa saca los mismos números compilado y en Python.
+
 ## Crates de Rust
 
 Un programa puede usar cualquier crate de [crates.io](https://crates.io). Culebra no puede leer los tipos de un crate, así que escribes debajo del `usar` la firma de cada función que vas a llamar, con tipos de Culebra:

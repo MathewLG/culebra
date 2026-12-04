@@ -1,0 +1,2 @@
+función principal():
+    imprimir(max(1, 2.5))
