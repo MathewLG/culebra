@@ -1,0 +1,5 @@
+usar rust::strsim
+    función levenshtein(a: Texto, b: Texto) -> Entero
+
+función principal():
+    imprimir(strsim.levenshtein("gato", 3))

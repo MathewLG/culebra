@@ -46,15 +46,42 @@ impl Definiciones {
 pub fn revisar(programa: &ast::Programa) -> Result<ir::Programa, Error> {
     let definiciones = revisar_definiciones(programa)?;
     let mut modulos = HashSet::new();
+    let mut externos: HashMap<String, HashMap<String, Firma>> = HashMap::new();
+    let mut crates = Vec::new();
     for uso in &programa.usos {
-        let ruta = uso.ruta.join("::");
-        if ruta != "es::archivo" {
-            return Err(
-                Error::nuevo(format!("no existe el módulo {ruta}"), uso.posicion)
-                    .con_ayuda("por ahora el único módulo es es::archivo"),
-            );
+        match uso.ruta.as_slice() {
+            [rust, nombre] if rust == "rust" => {
+                let firmas = firmas_externas(nombre, uso, &definiciones)?;
+                if externos.insert(nombre.clone(), firmas).is_some() {
+                    return Err(Error::nuevo(
+                        format!("el crate {nombre} ya se trajo arriba"),
+                        uso.posicion,
+                    )
+                    .con_ayuda("junta sus funciones bajo un solo usar"));
+                }
+                crates.push(ir::Crate {
+                    nombre: nombre.clone(),
+                    version: uso.version.clone().unwrap_or_else(|| "*".to_string()),
+                    posicion: uso.posicion,
+                });
+            }
+            ruta => {
+                let ruta = ruta.join("::");
+                if ruta != "es::archivo" {
+                    return Err(Error::nuevo(format!("no existe el módulo {ruta}"), uso.posicion)
+                        .con_ayuda(
+                            "los módulos son es::archivo y los crates de Rust, como usar rust::strsim",
+                        ));
+                }
+                if !uso.funciones.is_empty() || uso.version.is_some() {
+                    return Err(Error::nuevo(
+                        "es::archivo no lleva versión ni firmas",
+                        uso.posicion,
+                    ));
+                }
+                modulos.insert("archivo".to_string());
+            }
         }
-        modulos.insert("archivo".to_string());
     }
 
     let mut firmas: HashMap<String, Firma> = HashMap::new();
@@ -136,6 +163,7 @@ pub fn revisar(programa: &ast::Programa) -> Result<ir::Programa, Error> {
             firmas: &firmas,
             definiciones: &definiciones,
             modulos: &modulos,
+            externos: &externos,
             retorno: firma.retorno.clone(),
             ambitos: vec![firma.parametros.iter().cloned().collect()],
             cerradas: HashMap::new(),
@@ -181,6 +209,7 @@ pub fn revisar(programa: &ast::Programa) -> Result<ir::Programa, Error> {
         })
         .collect();
     Ok(ir::Programa {
+        crates,
         estructuras,
         enumeraciones,
         funciones,
@@ -287,6 +316,8 @@ struct Revisor<'a> {
     definiciones: &'a Definiciones,
     /// Los módulos traídos con `usar`.
     modulos: &'a HashSet<String>,
+    /// Los crates de Rust, con las firmas de sus funciones.
+    externos: &'a HashMap<String, HashMap<String, Firma>>,
     retorno: Tipo,
     /// Variables visibles, del ámbito más externo (los parámetros) al más interno.
     ambitos: Vec<HashMap<String, Tipo>>,
@@ -1891,6 +1922,51 @@ impl Revisor<'_> {
         if let Some(enumeracion) = self.enumeracion_nombrada(objeto) {
             return self.variante(&enumeracion, nombre, Some(argumentos), posicion);
         }
+        if let ast::Expresion::Variable { nombre: modulo, .. } = objeto
+            && let Some(funciones) = self.externos.get(modulo)
+            && self.buscar(modulo).is_none()
+        {
+            let Some(firma) = funciones.get(nombre) else {
+                let mut nombres: Vec<&str> = funciones.keys().map(String::as_str).collect();
+                nombres.sort();
+                return Err(Error::nuevo(
+                    format!("no declaraste la función '{nombre}' del crate {modulo}"),
+                    posicion,
+                )
+                .con_ayuda(format!(
+                    "escribe su firma debajo de usar rust::{modulo}; las declaradas son: {}",
+                    if nombres.is_empty() {
+                        "ninguna".to_string()
+                    } else {
+                        nombres.join(", ")
+                    }
+                )));
+            };
+            let valores = self.ordenar_argumentos(
+                &format!("'{modulo}.{nombre}'"),
+                "parámetro",
+                argumentos,
+                &firma.parametros,
+                posicion,
+            )?;
+            if valores.windows(2).any(|par| par[0].0 > par[1].0) {
+                return Err(Error::nuevo(
+                    format!("los argumentos de '{modulo}.{nombre}' van en orden"),
+                    posicion,
+                )
+                .con_ayuda(
+                    "las funciones de un crate no reciben argumentos con nombre fuera de orden",
+                ));
+            }
+            return Ok(ir::Expresion {
+                tipo: firma.retorno.clone(),
+                forma: FormaExpresion::Externa {
+                    modulo: modulo.clone(),
+                    funcion: nombre.to_string(),
+                    argumentos: valores.into_iter().map(|(_, valor)| valor).collect(),
+                },
+            });
+        }
         if let ast::Expresion::Variable {
             nombre: modulo,
             posicion: posicion_modulo,
@@ -2453,6 +2529,74 @@ fn validar_clave(tipo: &Tipo, posicion: Posicion) -> Result<(), Error> {
         )
         .con_ayuda("las claves pueden ser Entero, Texto o Booleano"))
     }
+}
+
+/// Las firmas declaradas bajo `usar rust::nombre`. Solo pasan por la frontera los tipos que
+/// tienen un equivalente directo en Rust: números, Texto y Booleano.
+fn firmas_externas(
+    nombre: &str,
+    uso: &ast::Uso,
+    definiciones: &Definiciones,
+) -> Result<HashMap<String, Firma>, Error> {
+    let valido = nombre
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+    if !valido {
+        return Err(
+            Error::nuevo(format!("'{nombre}' no es un nombre de crate"), uso.posicion)
+                .con_ayuda("los crates se nombran en minúsculas y sin acentos, como strsim"),
+        );
+    }
+    let frontera = |tipo: &Tipo| {
+        matches!(
+            tipo,
+            Tipo::Entero | Tipo::Decimal | Tipo::Texto | Tipo::Booleano
+        )
+    };
+    let mut firmas = HashMap::new();
+    for funcion in &uso.funciones {
+        let mut parametros = Vec::new();
+        for parametro in &funcion.parametros {
+            let tipo = tipo_escrito(&parametro.tipo, definiciones)?;
+            if !frontera(&tipo) {
+                return Err(Error::nuevo(
+                    format!(
+                        "un parámetro de una función de crate no puede ser {}",
+                        tipo.nombre()
+                    ),
+                    parametro.posicion,
+                )
+                .con_ayuda("por ahora solo pasan Entero, Decimal, Texto y Booleano"));
+            }
+            parametros.push((parametro.nombre.clone(), tipo));
+        }
+        let retorno = match &funcion.retorno {
+            Some(tipo) => tipo_escrito(tipo, definiciones)?,
+            None => Tipo::Nada,
+        };
+        if retorno != Tipo::Nada && !frontera(&retorno) {
+            return Err(Error::nuevo(
+                format!(
+                    "una función de crate no puede regresar {}",
+                    retorno.nombre()
+                ),
+                funcion.posicion,
+            )
+            .con_ayuda("por ahora solo pasan Entero, Decimal, Texto y Booleano"));
+        }
+        let firma = Firma {
+            parametros,
+            retorno,
+            posicion: funcion.posicion,
+        };
+        if firmas.insert(funcion.nombre.clone(), firma).is_some() {
+            return Err(Error::nuevo(
+                format!("la función '{}' ya está declarada", funcion.nombre),
+                funcion.posicion,
+            ));
+        }
+    }
+    Ok(firmas)
 }
 
 /// Convierte un valor al tipo esperado cuando la conversión es segura (de `Entero` a

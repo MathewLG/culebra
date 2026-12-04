@@ -739,6 +739,10 @@ pub fn prestados(expresion: &Expresion) -> Vec<&Expresion> {
         }
         FormaExpresion::Longitud(valor) => vec![valor],
         FormaExpresion::Archivo { argumentos, .. } => argumentos.iter().collect(),
+        FormaExpresion::Externa { argumentos, .. } => argumentos
+            .iter()
+            .filter(|argumento| argumento.tipo == Tipo::Texto)
+            .collect(),
         FormaExpresion::Metodo {
             objeto,
             metodo,
@@ -897,7 +901,9 @@ fn hijos(expresion: &mut Expresion) -> Vec<&mut Expresion> {
         } => std::iter::once(&mut **objeto)
             .chain(argumentos.iter_mut())
             .collect(),
-        FormaExpresion::Archivo { argumentos, .. } => argumentos.iter_mut().collect(),
+        FormaExpresion::Archivo { argumentos, .. } | FormaExpresion::Externa { argumentos, .. } => {
+            argumentos.iter_mut().collect()
+        }
         FormaExpresion::Comprension { .. } | FormaExpresion::Ordenar { .. } => {
             unreachable!("las comprensiones y ordenar se recorren aparte")
         }
@@ -1055,7 +1061,8 @@ pub(crate) fn hijos_ref(expresion: &Expresion) -> Vec<&Expresion> {
         FormaExpresion::Llamada { argumentos, .. }
         | FormaExpresion::Imprimir(argumentos)
         | FormaExpresion::Lista(argumentos)
-        | FormaExpresion::Archivo { argumentos, .. } => argumentos.iter().collect(),
+        | FormaExpresion::Archivo { argumentos, .. }
+        | FormaExpresion::Externa { argumentos, .. } => argumentos.iter().collect(),
         FormaExpresion::Diccionario(pares) => pares
             .iter()
             .flat_map(|(clave, valor)| [clave, valor])

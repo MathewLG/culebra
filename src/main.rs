@@ -125,6 +125,10 @@ fn a_python(archivo: &str) -> Result<String, String> {
 }
 
 fn traducir(archivo: &str) -> Result<String, String> {
+    Ok(compilar_fuente(archivo)?.rust)
+}
+
+fn compilar_fuente(archivo: &str) -> Result<culebra::Compilado, String> {
     let fuente =
         fs::read_to_string(archivo).map_err(|e| format!("error: no pude leer {archivo}: {e}"))?;
     // Los errores se muestran sobre el texto normalizado, para que la marca caiga en su columna.
@@ -133,13 +137,13 @@ fn traducir(archivo: &str) -> Result<String, String> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| archivo.to_string());
-    culebra::compilar_a_rust(&fuente, &nombre).map_err(|error| error.mostrar(&fuente, archivo))
+    culebra::compilar(&fuente, &nombre).map_err(|error| error.mostrar(&fuente, archivo))
 }
 
 /// Compila el archivo y devuelve la ruta del ejecutable. Sin `salida`, el ejecutable se
 /// llama como el archivo, sin extensión, en la carpeta actual.
 fn compilar(archivo: &str, salida: Option<&Path>) -> Result<PathBuf, String> {
-    let rust = traducir(archivo)?;
+    let compilado = compilar_fuente(archivo)?;
     let nombre = Path::new(archivo)
         .file_stem()
         .map(|n| n.to_string_lossy().into_owned())
@@ -147,6 +151,10 @@ fn compilar(archivo: &str, salida: Option<&Path>) -> Result<PathBuf, String> {
     let salida = salida
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from(format!("{nombre}{}", env::consts::EXE_SUFFIX)));
+    if !compilado.crates.is_empty() {
+        return compilar_con_cargo(&compilado, &nombre, salida);
+    }
+    let rust = compilado.rust;
 
     let carpeta = env::temp_dir().join(format!(
         "culebra-construccion-{}-{nombre}",
@@ -183,6 +191,71 @@ fn compilar(archivo: &str, salida: Option<&Path>) -> Result<PathBuf, String> {
             String::from_utf8_lossy(&resultado.stderr)
         ));
     }
+    Ok(salida)
+}
+
+/// Un programa que usa crates se construye como un proyecto de cargo, que descarga los
+/// crates. La carpeta se conserva entre compilaciones para no volver a compilar los crates.
+fn compilar_con_cargo(
+    compilado: &culebra::Compilado,
+    nombre: &str,
+    salida: PathBuf,
+) -> Result<PathBuf, String> {
+    let carpeta = env::temp_dir().join(format!("culebra-cargo-{nombre}"));
+    let fuentes = carpeta.join("src");
+    fs::create_dir_all(&fuentes)
+        .map_err(|e| format!("error: no pude crear {}: {e}", fuentes.display()))?;
+    let mut manifiesto = String::from(
+        "[package]\nname = \"programa_culebra\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+    );
+    for usado in &compilado.crates {
+        manifiesto.push_str(&format!("{} = \"{}\"\n", usado.nombre, usado.version));
+    }
+    let escribir = |ruta: PathBuf, contenido: &str| {
+        // Solo se escribe si cambió, para que cargo no recompile de más.
+        if fs::read_to_string(&ruta).ok().as_deref() != Some(contenido) {
+            fs::write(&ruta, contenido)
+                .map_err(|e| format!("error: no pude escribir {}: {e}", ruta.display()))?;
+        }
+        Ok::<(), String>(())
+    };
+    escribir(carpeta.join("Cargo.toml"), &manifiesto)?;
+    escribir(fuentes.join("main.rs"), &compilado.rust)?;
+
+    let resultado = Command::new("cargo")
+        .args(["build", "--release", "--quiet"])
+        .current_dir(&carpeta)
+        .output()
+        .map_err(|_| {
+            "error: no encontré cargo.\nUn programa que usa crates de Rust necesita cargo: https://rustup.rs".to_string()
+        })?;
+    if !resultado.status.success() {
+        let detalle = String::from_utf8_lossy(&resultado.stderr);
+        let nombres: Vec<&str> = compilado.crates.iter().map(|c| c.nombre.as_str()).collect();
+        let explicacion = if detalle.contains("error[E") {
+            "el código no compiló junto con los crates. Revisa que las firmas debajo de cada \
+             usar rust:: coincidan con las funciones del crate: el nombre, cuántos parámetros \
+             recibe y de qué tipo"
+                .to_string()
+        } else {
+            format!(
+                "cargo no pudo conseguir los crates ({}). Revisa el nombre, la versión y tu \
+                 conexión a internet",
+                nombres.join(", ")
+            )
+        };
+        return Err(format!("error: {explicacion}.\n\n{detalle}"));
+    }
+    let construido = carpeta
+        .join("target")
+        .join("release")
+        .join(format!("programa_culebra{}", env::consts::EXE_SUFFIX));
+    fs::copy(&construido, &salida).map_err(|e| {
+        format!(
+            "error: no pude copiar el ejecutable a {}: {e}",
+            salida.display()
+        )
+    })?;
     Ok(salida)
 }
 

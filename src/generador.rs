@@ -107,6 +107,23 @@ fn culebra_repartir<T: Send, F: Fn(i64) -> T + Sync>(
     (todos, None)
 }
 
+/// Un Entero que va a una función de un crate, convertido al tipo entero que ella pide.
+fn culebra_a_rust<T: TryFrom<i64>>(numero: i64) -> T {
+    T::try_from(numero).unwrap_or_else(|_| {
+        culebra_falla(&format!("el número {numero} no cabe en el tipo que pide el crate"))
+    })
+}
+
+fn culebra_entero_de_rust<T: TryInto<i64>>(numero: T) -> i64 {
+    numero.try_into().unwrap_or_else(|_| {
+        culebra_falla("el crate regresó un número que no cabe en un Entero")
+    })
+}
+
+fn culebra_texto_de_rust<T: AsRef<str>>(texto: T) -> Rc<str> {
+    Rc::from(texto.as_ref())
+}
+
 fn culebra_vista_indice<T: Copy>(vista: &[T], indice: i64) -> T {
     vista[culebra_posicion(indice, vista.len(), "de la lista", "elemento")]
 }
@@ -1764,6 +1781,31 @@ fn expresion_rust(expresion: &Expresion) -> String {
             funcion,
             argumentos,
         } => format!("culebra_archivo_{funcion}(&{})", prestado(&argumentos[0])),
+        FormaExpresion::Externa {
+            modulo,
+            funcion,
+            argumentos,
+        } => {
+            // Los argumentos se convierten al tipo que pide el crate, que Rust infiere: un
+            // Entero que no cabe (un negativo para un usize) es un error en español.
+            let argumentos: Vec<String> = argumentos
+                .iter()
+                .map(|argumento| match argumento.tipo {
+                    Tipo::Texto => format!("&*{}", prestado(argumento)),
+                    Tipo::Entero => format!("culebra_a_rust({})", expresion_rust(argumento)),
+                    Tipo::Decimal => format!("(({}) as _)", expresion_rust(argumento)),
+                    _ => expresion_rust(argumento),
+                })
+                .collect();
+            let llamada = format!("{modulo}::{funcion}({})", argumentos.join(", "));
+            match &expresion.tipo {
+                Tipo::Entero => format!("culebra_entero_de_rust({llamada})"),
+                Tipo::Decimal => format!("(({llamada}) as f64)"),
+                Tipo::Texto => format!("culebra_texto_de_rust({llamada})"),
+                Tipo::Nada => format!("{{ let _ = {llamada}; }}"),
+                _ => llamada,
+            }
+        }
         FormaExpresion::Unaria { operador, operando } => {
             let operando_rust = expresion_rust(operando);
             match (operador, &operando.tipo) {

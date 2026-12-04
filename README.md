@@ -53,6 +53,7 @@ Culebra traduce tu programa a Rust y deja que el compilador de Rust lo convierta
 - **Comprensiones de lista:** `[n * n para n en rango(10) si n % 2 == 0]`.
 - **Ordenar con clave:** `palabras.ordenar(por = p => longitud(p), descendente = verdadero)`, estable como en Python. También `lista.tomar(n)`.
 - **Archivos:** `usar es::archivo` y luego `archivo.líneas(ruta)` o `archivo.leer(ruta)`.
+- **Crates de Rust:** `usar rust::strsim "0.11"`, con las firmas de las funciones que usas debajo; se llaman como `strsim.levenshtein(a, b)`.
 - **Paralelismo automático:** un `para i en rango(...)` cuyas vueltas son independientes se reparte entre los núcleos sin que el programa diga nada. `para ... en secuencia:` lo impide.
 - **Errores al ejecutar en español:** división entre cero y desbordes de `Entero` detienen el programa con un mensaje claro, en lugar de dar un resultado equivocado.
 
@@ -98,6 +99,23 @@ Medido en una máquina de 2 núcleos. En spectral-norm, Culebra reparte solo los
 En cálculo numérico, Culebra ya cumple la meta del proyecto: al menos 20 veces más rápido que Python y a menos del doble de Rust escrito a mano. Donde abundan los textos y diccionarios, todavía paga el costo de compartir cada valor con `Rc`. Bajar ese costo es el trabajo de la fase 4.
 
 **La métrica del proyecto** es qué parte de las lecturas de valores compartidos (textos, listas, estructuras) todavía copia un `Rc`. El análisis de propiedad mueve el valor en su última lectura y lo presta donde solo se lee, también entre funciones: un parámetro que la función solo lee se recibe como `&T`, y la lista que recorre un `para` se presta durante todo el ciclo. En todos los programas de prueba, **8.9%** de las lecturas se cuentan con `Rc`: de 349 lecturas, 26 se mueven, 292 se prestan y 31 se cuentan. La meta es bajar de 5%. `culebra estadisticas programa.clb` da la cifra para un programa.
+
+## Crates de Rust
+
+Un programa puede usar cualquier crate de [crates.io](https://crates.io). Culebra no puede leer los tipos de un crate, así que escribes debajo del `usar` la firma de cada función que vas a llamar, con tipos de Culebra:
+
+```
+usar rust::strsim "0.11"
+    función levenshtein(a: Texto, b: Texto) -> Entero
+    función jaro_winkler(a: Texto, b: Texto) -> Decimal
+
+función principal():
+    imprimir(strsim.levenshtein("gato", "pato"))
+```
+
+Los nombres del crate se usan tal cual, en inglés. En la frontera pasan `Entero`, `Decimal`, `Texto` y `Booleano`: un `Texto` llega como `&str`, y un `Entero` se convierte al entero que pida la función (`usize`, `u32`...). Si no cabe, por ejemplo un negativo donde va un `usize`, el programa se detiene con un error en español. La versión es opcional; sin ella, cargo usa la más reciente.
+
+Un programa con crates se construye con cargo, que los descarga la primera vez; la carpeta del proyecto se conserva para que la siguiente compilación sea rápida. Si una firma no coincide con la del crate, el error lo dice y muestra el de Rust. Estos programas no se pueden traducir a Python.
 
 ## Paralelismo automático
 

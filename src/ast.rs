@@ -10,10 +10,23 @@ pub struct Programa {
     pub funciones: Vec<Funcion>,
 }
 
-/// `usar es::archivo`: trae un módulo de la biblioteca estándar.
+/// `usar es::archivo` trae un módulo de la biblioteca estándar. `usar rust::strsim "0.11"`
+/// trae un crate de Rust, con las firmas de las funciones que el programa usa debajo.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Uso {
     pub ruta: Vec<String>,
+    pub version: Option<String>,
+    pub funciones: Vec<FirmaExterna>,
+    pub posicion: Posicion,
+}
+
+/// `función levenshtein(a: Texto, b: Texto) -> Entero` debajo de un `usar rust::...`: el
+/// tipo de una función de un crate, que Culebra no puede leer del crate.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FirmaExterna {
+    pub nombre: String,
+    pub parametros: Vec<Parametro>,
+    pub retorno: Option<TipoEscrito>,
     pub posicion: Posicion,
 }
 

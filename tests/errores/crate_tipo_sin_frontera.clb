@@ -1,0 +1,5 @@
+usar rust::strsim
+    función levenshtein(a: Lista[Texto], b: Texto) -> Entero
+
+función principal():
+    imprimir(1)

@@ -1,0 +1,6 @@
+error: no declaraste la función 'hamming' del crate strsim
+ --> tests/errores/crate_funcion_sin_declarar.clb:5:21
+  |
+5 |     imprimir(strsim.hamming("gato", "pato"))
+  |                     ^
+  = ayuda: escribe su firma debajo de usar rust::strsim; las declaradas son: levenshtein
