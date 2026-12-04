@@ -26,7 +26,29 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::rc::Rc;
 
+#[track_caller]
 fn culebra_falla(mensaje: &str) -> ! {
+    panic!("{}", mensaje)
+}
+
+#[track_caller]
+fn culebra_o<T>(valor: Option<T>, mensaje: &str) -> T {
+    match valor {
+        Some(valor) => valor,
+        None => culebra_falla(mensaje),
+    }
+}
+
+thread_local! {
+    /// La línea de Culebra de un error: la que encontró el gancho de pánico en un hilo de un
+    /// ciclo repartido, o la que el hilo principal pide reportar para ese error.
+    static CULEBRA_LINEA: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Un error que ocurrió en otro hilo, en la línea `linea` del programa.
+#[track_caller]
+fn culebra_falla_en(mensaje: &str, linea: u32) -> ! {
+    CULEBRA_LINEA.with(|c| c.set(linea));
     panic!("{}", mensaje)
 }
 
@@ -36,6 +58,7 @@ thread_local! {
     static CULEBRA_EN_HILO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+#[track_caller]
 fn culebra_mensaje_de(error: &(dyn std::any::Any + Send)) -> String {
     error
         .downcast_ref::<String>()
@@ -46,6 +69,7 @@ fn culebra_mensaje_de(error: &(dyn std::any::Any + Send)) -> String {
 
 /// Cuántos hilos usar para un ciclo de `inicio` a `fin`: uno si no vale la pena repartirlo.
 /// `CULEBRA_HILOS` cambia el número de núcleos.
+#[track_caller]
 fn culebra_hilos(inicio: i64, fin: i64) -> usize {
     static NUCLEOS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     let nucleos = *NUCLEOS.get_or_init(|| {
@@ -61,16 +85,17 @@ fn culebra_hilos(inicio: i64, fin: i64) -> usize {
 
 /// Calcula `vuelta(i)` para cada `i` de `inicio` a `fin`, repartido entre `hilos`. Regresa
 /// los resultados en orden hasta la primera vuelta que falló, y el error de esa vuelta.
+#[track_caller]
 fn culebra_repartir<T: Send, F: Fn(i64) -> T + Sync>(
     inicio: i64,
     fin: i64,
     hilos: usize,
     vuelta: F,
-) -> (Vec<T>, Option<String>) {
+) -> (Vec<T>, Option<(String, u32)>) {
     let vueltas = (fin - inicio) as usize;
     let tramo = vueltas.div_ceil(hilos);
     let vuelta = &vuelta;
-    let partes: Vec<(Vec<T>, Option<String>)> = std::thread::scope(|alcance| {
+    let partes: Vec<(Vec<T>, Option<(String, u32)>)> = std::thread::scope(|alcance| {
         let manijas: Vec<_> = (0..hilos)
             .map(|h| {
                 let desde = (h * tramo).min(vueltas);
@@ -84,7 +109,10 @@ fn culebra_repartir<T: Send, F: Fn(i64) -> T + Sync>(
                             let i = inicio + k as i64;
                             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| vuelta(i))) {
                                 Ok(valor) => valores.push(valor),
-                                Err(error) => return (valores, Some(culebra_mensaje_de(&*error))),
+                                Err(error) => {
+                                    let linea = CULEBRA_LINEA.with(|c| c.replace(0));
+                                    return (valores, Some((culebra_mensaje_de(&*error), linea)));
+                                }
                             }
                         }
                         (valores, None)
@@ -108,52 +136,64 @@ fn culebra_repartir<T: Send, F: Fn(i64) -> T + Sync>(
 }
 
 /// Un Entero que va a una función de un crate, convertido al tipo entero que ella pide.
+#[track_caller]
 fn culebra_a_rust<T: TryFrom<i64>>(numero: i64) -> T {
-    T::try_from(numero).unwrap_or_else(|_| {
-        culebra_falla(&format!("el número {numero} no cabe en el tipo que pide el crate"))
-    })
+    match T::try_from(numero) {
+        Ok(convertido) => convertido,
+        Err(_) => culebra_falla(&format!("el número {numero} no cabe en el tipo que pide el crate")),
+    }
 }
 
+#[track_caller]
 fn culebra_entero_de_rust<T: TryInto<i64>>(numero: T) -> i64 {
-    numero.try_into().unwrap_or_else(|_| {
-        culebra_falla("el crate regresó un número que no cabe en un Entero")
-    })
+    match numero.try_into() {
+        Ok(convertido) => convertido,
+        Err(_) => culebra_falla("el crate regresó un número que no cabe en un Entero"),
+    }
 }
 
+#[track_caller]
 fn culebra_texto_de_rust<T: AsRef<str>>(texto: T) -> Rc<str> {
     Rc::from(texto.as_ref())
 }
 
+#[track_caller]
 fn culebra_vista_indice<T: Copy>(vista: &[T], indice: i64) -> T {
     vista[culebra_posicion(indice, vista.len(), "de la lista", "elemento")]
 }
 
+#[track_caller]
 fn culebra_sumar(a: i64, b: i64) -> i64 {
-    a.checked_add(b).unwrap_or_else(|| culebra_falla("una suma dio un resultado que no cabe en un Entero"))
+    culebra_o(a.checked_add(b), "una suma dio un resultado que no cabe en un Entero")
 }
 
+#[track_caller]
 fn culebra_restar(a: i64, b: i64) -> i64 {
-    a.checked_sub(b).unwrap_or_else(|| culebra_falla("una resta dio un resultado que no cabe en un Entero"))
+    culebra_o(a.checked_sub(b), "una resta dio un resultado que no cabe en un Entero")
 }
 
+#[track_caller]
 fn culebra_multiplicar(a: i64, b: i64) -> i64 {
-    a.checked_mul(b).unwrap_or_else(|| culebra_falla("una multiplicación dio un resultado que no cabe en un Entero"))
+    culebra_o(a.checked_mul(b), "una multiplicación dio un resultado que no cabe en un Entero")
 }
 
+#[track_caller]
 fn culebra_negar(a: i64) -> i64 {
-    a.checked_neg().unwrap_or_else(|| culebra_falla("cambiar el signo dio un resultado que no cabe en un Entero"))
+    culebra_o(a.checked_neg(), "cambiar el signo dio un resultado que no cabe en un Entero")
 }
 
 /// División entera hacia abajo, como `//` en Python: -7 // 2 da -4.
+#[track_caller]
 fn culebra_dividir_entero(a: i64, b: i64) -> i64 {
     if b == 0 {
         culebra_falla("división entre cero");
     }
-    let cociente = a.checked_div(b).unwrap_or_else(|| culebra_falla("una división dio un resultado que no cabe en un Entero"));
+    let cociente = culebra_o(a.checked_div(b), "una división dio un resultado que no cabe en un Entero");
     if a % b != 0 && ((a < 0) != (b < 0)) { cociente - 1 } else { cociente }
 }
 
 /// Residuo con el signo del divisor, como `%` en Python: -7 % 2 da 1.
+#[track_caller]
 fn culebra_residuo(a: i64, b: i64) -> i64 {
     if b == 0 {
         culebra_falla("división entre cero");
@@ -163,6 +203,7 @@ fn culebra_residuo(a: i64, b: i64) -> i64 {
 }
 
 /// `**` con Enteros. Un exponente negativo daría un Decimal, así que es un error.
+#[track_caller]
 fn culebra_potencia(base: i64, exponente: i64) -> i64 {
     if exponente < 0 {
         culebra_falla("un exponente negativo da un Decimal; escribe decimal(base) ** exponente");
@@ -178,6 +219,7 @@ fn culebra_potencia(base: i64, exponente: i64) -> i64 {
 
 /// `**` con Decimales, con los mismos errores que Python en lugar de infinitos o números
 /// complejos.
+#[track_caller]
 fn culebra_potencia_decimal(base: f64, exponente: f64) -> f64 {
     if base == 0.0 && exponente < 0.0 {
         culebra_falla("división entre cero");
@@ -194,6 +236,7 @@ fn culebra_potencia_decimal(base: f64, exponente: f64) -> f64 {
     resultado
 }
 
+#[track_caller]
 fn culebra_dividir(a: f64, b: f64) -> f64 {
     if b == 0.0 {
         culebra_falla("división entre cero");
@@ -203,6 +246,7 @@ fn culebra_dividir(a: f64, b: f64) -> f64 {
 
 /// `//` y `%` con Decimales calculados igual que CPython (`float_divmod`): 1 // 0.1 da 9.0,
 /// no 10.0, porque 0.1 no es exactamente un décimo.
+#[track_caller]
 fn culebra_divmod_decimal(a: f64, b: f64) -> (f64, f64) {
     if b == 0.0 {
         culebra_falla("división entre cero");
@@ -226,14 +270,17 @@ fn culebra_divmod_decimal(a: f64, b: f64) -> (f64, f64) {
     (piso, residuo)
 }
 
+#[track_caller]
 fn culebra_dividir_piso(a: f64, b: f64) -> f64 {
     culebra_divmod_decimal(a, b).0
 }
 
+#[track_caller]
 fn culebra_residuo_decimal(a: f64, b: f64) -> f64 {
     culebra_divmod_decimal(a, b).1
 }
 
+#[track_caller]
 fn culebra_a_entero(x: f64) -> i64 {
     if !x.is_finite() || x >= 9223372036854775808.0 || x < -9223372036854775808.0 {
         culebra_falla("este Decimal no cabe en un Entero");
@@ -244,6 +291,7 @@ fn culebra_a_entero(x: f64) -> i64 {
 /// Muestra un Decimal igual que `repr` en Python: los dígitos más cortos que reproducen
 /// el número, en notación normal si el exponente está entre -4 y 15 ("3.0", "0.0001") y
 /// en notación científica fuera de ese rango ("1e+16", "1e-05").
+#[track_caller]
 fn culebra_decimal_a_texto(x: f64) -> String {
     if x.is_nan() {
         return "nan".to_string();
@@ -280,10 +328,12 @@ fn culebra_decimal_a_texto(x: f64) -> String {
     }
 }
 
+#[track_caller]
 fn culebra_booleano_a_texto(b: bool) -> &'static str {
     if b { "verdadero" } else { "falso" }
 }
 
+#[track_caller]
 fn culebra_unir(a: &str, b: &str) -> Rc<str> {
     let mut unido = String::with_capacity(a.len() + b.len());
     unido.push_str(a);
@@ -336,6 +386,7 @@ impl<T: CulebraMostrar> CulebraMostrar for CulebraLista<T> {
 
 /// Un texto entre comillas como lo muestra `repr` en Python: comillas simples, salvo que
 /// el texto tenga simples y no dobles.
+#[track_caller]
 fn culebra_repr_texto(texto: &str) -> String {
     let comilla = if texto.contains('\'') && !texto.contains('"') { '"' } else { '\'' };
     let mut resultado = String::with_capacity(texto.len() + 2);
@@ -378,10 +429,12 @@ impl<T: CulebraMostrar, E: CulebraMostrar> CulebraMostrar for Result<T, E> {
     }
 }
 
+#[track_caller]
 fn culebra_valor_opcion<T>(opcion: Option<T>) -> T {
-    opcion.unwrap_or_else(|| culebra_falla("se pidió el valor de una Opción que es nada"))
+    culebra_o(opcion, "se pidió el valor de una Opción que es nada")
 }
 
+#[track_caller]
 fn culebra_valor_resultado<T, E: CulebraMostrar>(resultado: Result<T, E>) -> T {
     match resultado {
         Ok(valor) => valor,
@@ -392,10 +445,12 @@ fn culebra_valor_resultado<T, E: CulebraMostrar>(resultado: Result<T, E>) -> T {
     }
 }
 
+#[track_caller]
 fn culebra_opcion_o<T>(opcion: Option<T>, otro: T) -> T {
     opcion.unwrap_or(otro)
 }
 
+#[track_caller]
 fn culebra_resultado_o<T, E>(resultado: Result<T, E>, otro: T) -> T {
     resultado.unwrap_or(otro)
 }
@@ -458,6 +513,7 @@ impl<K: CulebraMostrar, V: CulebraMostrar> CulebraMostrar for CulebraDiccionario
     }
 }
 
+#[track_caller]
 fn culebra_diccionario<K: Eq + Hash + Clone, V>(pares: Vec<(K, V)>) -> CulebraDiccionario<K, V> {
     let mut diccionario = CulebraDicc { pares: Vec::new(), indice: HashMap::new() };
     for (clave, valor) in pares {
@@ -466,6 +522,7 @@ fn culebra_diccionario<K: Eq + Hash + Clone, V>(pares: Vec<(K, V)>) -> CulebraDi
     Rc::new(RefCell::new(diccionario))
 }
 
+#[track_caller]
 fn culebra_dicc_leer<K: Eq + Hash + Clone + CulebraMostrar, V: Clone>(
     diccionario: &CulebraDiccionario<K, V>,
     clave: K,
@@ -476,18 +533,22 @@ fn culebra_dicc_leer<K: Eq + Hash + Clone + CulebraMostrar, V: Clone>(
     }
 }
 
+#[track_caller]
 fn culebra_dicc_poner<K: Eq + Hash + Clone, V>(diccionario: &CulebraDiccionario<K, V>, clave: K, valor: V) {
     diccionario.borrow_mut().poner(clave, valor);
 }
 
+#[track_caller]
 fn culebra_dicc_tiene<K: Eq + Hash + Clone, V>(clave: &K, diccionario: &CulebraDiccionario<K, V>) -> bool {
     diccionario.borrow().indice.contains_key(clave)
 }
 
+#[track_caller]
 fn culebra_dicc_largo<K, V>(diccionario: &CulebraDiccionario<K, V>) -> i64 {
     diccionario.borrow().pares.len() as i64
 }
 
+#[track_caller]
 fn culebra_dicc_obtener<K: Eq + Hash + Clone, V: Clone>(
     diccionario: &CulebraDiccionario<K, V>,
     clave: &K,
@@ -495,6 +556,7 @@ fn culebra_dicc_obtener<K: Eq + Hash + Clone, V: Clone>(
     diccionario.borrow().obtener(clave).cloned()
 }
 
+#[track_caller]
 fn culebra_dicc_obtener_o<K: Eq + Hash + Clone, V: Clone>(
     diccionario: &CulebraDiccionario<K, V>,
     clave: &K,
@@ -503,28 +565,36 @@ fn culebra_dicc_obtener_o<K: Eq + Hash + Clone, V: Clone>(
     diccionario.borrow().obtener(clave).cloned().unwrap_or(otro)
 }
 
+#[track_caller]
 fn culebra_dicc_claves<K: Clone, V>(diccionario: &CulebraDiccionario<K, V>) -> CulebraLista<K> {
     culebra_lista(diccionario.borrow().pares.iter().map(|(clave, _)| clave.clone()).collect())
 }
 
+#[track_caller]
 fn culebra_dicc_valores<K, V: Clone>(diccionario: &CulebraDiccionario<K, V>) -> CulebraLista<V> {
     culebra_lista(diccionario.borrow().pares.iter().map(|(_, valor)| valor.clone()).collect())
 }
 
+#[track_caller]
 fn culebra_dicc_quitar<K: Eq + Hash + Clone + CulebraMostrar, V>(
     diccionario: &CulebraDiccionario<K, V>,
     clave: &K,
 ) -> V {
     let quitado = diccionario.borrow_mut().quitar(clave);
-    quitado.unwrap_or_else(|| culebra_falla(&format!("la clave {} no está en el diccionario", clave.repr())))
+    match quitado {
+        Some(valor) => valor,
+        None => culebra_falla(&format!("la clave {} no está en el diccionario", clave.repr())),
+    }
 }
 
+#[track_caller]
 fn culebra_dicc_limpiar<K, V>(diccionario: &CulebraDiccionario<K, V>) {
     let mut diccionario = diccionario.borrow_mut();
     diccionario.pares.clear();
     diccionario.indice.clear();
 }
 
+#[track_caller]
 fn culebra_dicc_copiar<K: Eq + Hash + Clone, V: Clone>(
     diccionario: &CulebraDiccionario<K, V>,
 ) -> CulebraDiccionario<K, V> {
@@ -533,6 +603,7 @@ fn culebra_dicc_copiar<K: Eq + Hash + Clone, V: Clone>(
 
 /// El siguiente par al recorrer el diccionario, o `None` al terminar. Como Python, falla
 /// si el diccionario cambió de tamaño desde que empezó el recorrido.
+#[track_caller]
 fn culebra_dicc_siguiente<K: Clone, V: Clone>(
     diccionario: &CulebraDiccionario<K, V>,
     i: usize,
@@ -546,6 +617,7 @@ fn culebra_dicc_siguiente<K: Clone, V: Clone>(
 }
 
 /// Los números de `rango(inicio, fin, paso)`, para una comprensión.
+#[track_caller]
 fn culebra_rango(inicio: i64, fin: i64, paso: i64) -> Vec<i64> {
     if paso == 0 {
         culebra_falla("el paso de rango no puede ser cero");
@@ -564,6 +636,7 @@ fn culebra_rango(inicio: i64, fin: i64, paso: i64) -> Vec<i64> {
 
 /// Ordena con claves ya calculadas. El orden es estable, también al ordenar de mayor a
 /// menor, igual que `sort(key=..., reverse=True)` en Python.
+#[track_caller]
 fn culebra_reordenar<T, K: PartialOrd>(lista: &CulebraLista<T>, elementos: Vec<T>, claves: Vec<K>, descendente: bool) {
     let mut pares: Vec<(K, T)> = claves.into_iter().zip(elementos).collect();
     pares.sort_by(|a, b| {
@@ -574,6 +647,7 @@ fn culebra_reordenar<T, K: PartialOrd>(lista: &CulebraLista<T>, elementos: Vec<T
 }
 
 /// Los primeros `n` elementos, como `lista[:n]` en Python.
+#[track_caller]
 fn culebra_tomar<T: Clone>(lista: &CulebraLista<T>, n: i64) -> CulebraLista<T> {
     let elementos = lista.borrow();
     let largo = elementos.len() as i64;
@@ -581,6 +655,7 @@ fn culebra_tomar<T: Clone>(lista: &CulebraLista<T>, n: i64) -> CulebraLista<T> {
     culebra_lista(elementos[..fin as usize].to_vec())
 }
 
+#[track_caller]
 fn culebra_archivo_leer(ruta: &str) -> Rc<str> {
     match std::fs::read_to_string(ruta) {
         Ok(contenido) => Rc::from(contenido),
@@ -596,17 +671,96 @@ fn culebra_archivo_leer(ruta: &str) -> Rc<str> {
     }
 }
 
+/// Escribe (o agrega al final de) un archivo, creándolo si no existe.
+#[track_caller]
+fn culebra_archivo_guardar(ruta: &str, texto: &str, agregar: bool) {
+    use std::io::Write;
+    let resultado = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .append(agregar)
+        .truncate(!agregar)
+        .open(ruta)
+        .and_then(|mut archivo| archivo.write_all(texto.as_bytes()));
+    if let Err(error) = resultado {
+        let motivo = match error.kind() {
+            std::io::ErrorKind::NotFound => "no existe la carpeta".to_string(),
+            std::io::ErrorKind::PermissionDenied => "no tengo permiso para escribirlo".to_string(),
+            _ => error.to_string(),
+        };
+        culebra_falla(&format!("no pude escribir el archivo '{ruta}': {motivo}"));
+    }
+}
+
+#[track_caller]
+fn culebra_archivo_escribir(ruta: &str, texto: &str) {
+    culebra_archivo_guardar(ruta, texto, false);
+}
+
+#[track_caller]
+fn culebra_archivo_agregar(ruta: &str, texto: &str) {
+    culebra_archivo_guardar(ruta, texto, true);
+}
+
+#[track_caller]
+fn culebra_archivo_borrar(ruta: &str) {
+    if let Err(error) = std::fs::remove_file(ruta) {
+        let motivo = match error.kind() {
+            std::io::ErrorKind::NotFound => "no existe".to_string(),
+            std::io::ErrorKind::PermissionDenied => "no tengo permiso para borrarlo".to_string(),
+            _ => error.to_string(),
+        };
+        culebra_falla(&format!("no pude borrar el archivo '{ruta}': {motivo}"));
+    }
+}
+
+fn culebra_archivo_existe(ruta: &str) -> bool {
+    std::path::Path::new(ruta).exists()
+}
+
+/// Una línea de la entrada estándar, sin el salto de línea; `nada` al terminar la entrada.
+fn culebra_leer_linea() -> Option<Rc<str>> {
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    let mut linea = String::new();
+    match std::io::stdin().read_line(&mut linea) {
+        Ok(0) | Err(_) => None,
+        Ok(_) => {
+            if linea.ends_with('\n') {
+                linea.pop();
+                if linea.ends_with('\r') {
+                    linea.pop();
+                }
+            }
+            Some(Rc::from(linea))
+        }
+    }
+}
+
+fn culebra_sistema_salir(codigo: i64) {
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    std::process::exit(codigo.clamp(0, 255) as i32);
+}
+
+fn culebra_sistema_variable(nombre: &str) -> Option<Rc<str>> {
+    std::env::var(nombre).ok().map(Rc::from)
+}
+
+#[track_caller]
 fn culebra_archivo_lineas(ruta: &str) -> CulebraLista<Rc<str>> {
     let contenido = culebra_archivo_leer(ruta);
     culebra_lista(contenido.lines().map(Rc::from).collect())
 }
 
+#[track_caller]
 fn culebra_lista<T>(elementos: Vec<T>) -> CulebraLista<T> {
     Rc::new(RefCell::new(elementos))
 }
 
 /// Convierte un índice de Culebra en uno de Rust. Como en Python, un índice negativo
 /// cuenta desde el final: -1 es el último.
+#[track_caller]
 fn culebra_posicion(indice: i64, largo: usize, de_que: &str, unidad: &str) -> usize {
     let real = if indice < 0 { indice.checked_add(largo as i64) } else { Some(indice) };
     match real {
@@ -618,32 +772,36 @@ fn culebra_posicion(indice: i64, largo: usize, de_que: &str, unidad: &str) -> us
     }
 }
 
+#[track_caller]
 fn culebra_largo<T>(lista: &CulebraLista<T>) -> i64 {
     lista.borrow().len() as i64
 }
 
+#[track_caller]
 fn culebra_indice<T: Clone>(lista: &CulebraLista<T>, indice: i64) -> T {
     let elementos = lista.borrow();
     elementos[culebra_posicion(indice, elementos.len(), "de la lista", "elemento")].clone()
 }
 
+#[track_caller]
 fn culebra_poner<T>(lista: &CulebraLista<T>, indice: i64, valor: T) {
     let mut elementos = lista.borrow_mut();
     let posicion = culebra_posicion(indice, elementos.len(), "de la lista", "elemento");
     elementos[posicion] = valor;
 }
 
+#[track_caller]
 fn culebra_agregar<T>(lista: &CulebraLista<T>, valor: T) {
     lista.borrow_mut().push(valor);
 }
 
+#[track_caller]
 fn culebra_sacar<T>(lista: &CulebraLista<T>) -> T {
-    lista
-        .borrow_mut()
-        .pop()
-        .unwrap_or_else(|| culebra_falla("no se puede sacar un elemento de una lista vacía"))
+    let sacado = lista.borrow_mut().pop();
+    culebra_o(sacado, "no se puede sacar un elemento de una lista vacía")
 }
 
+#[track_caller]
 fn culebra_sacar_en<T>(lista: &CulebraLista<T>, indice: i64) -> T {
     let mut elementos = lista.borrow_mut();
     if elementos.is_empty() {
@@ -654,6 +812,7 @@ fn culebra_sacar_en<T>(lista: &CulebraLista<T>, indice: i64) -> T {
 }
 
 /// Como `insert` en Python: un índice fuera de la lista inserta al principio o al final.
+#[track_caller]
 fn culebra_insertar<T>(lista: &CulebraLista<T>, indice: i64, valor: T) {
     let mut elementos = lista.borrow_mut();
     let largo = elementos.len() as i64;
@@ -661,28 +820,34 @@ fn culebra_insertar<T>(lista: &CulebraLista<T>, indice: i64, valor: T) {
     elementos.insert(posicion as usize, valor);
 }
 
+#[track_caller]
 fn culebra_ordenar<T: PartialOrd>(lista: &CulebraLista<T>) {
     lista
         .borrow_mut()
         .sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
 }
 
+#[track_caller]
 fn culebra_invertir<T>(lista: &CulebraLista<T>) {
     lista.borrow_mut().reverse();
 }
 
+#[track_caller]
 fn culebra_limpiar<T>(lista: &CulebraLista<T>) {
     lista.borrow_mut().clear();
 }
 
+#[track_caller]
 fn culebra_copiar<T: Clone>(lista: &CulebraLista<T>) -> CulebraLista<T> {
     culebra_lista(lista.borrow().clone())
 }
 
+#[track_caller]
 fn culebra_esta_en<T: PartialEq>(valor: &T, lista: &CulebraLista<T>) -> bool {
     lista.borrow().contains(valor)
 }
 
+#[track_caller]
 fn culebra_posicion_de<T: PartialEq + CulebraMostrar>(lista: &CulebraLista<T>, valor: &T) -> i64 {
     match lista.borrow().iter().position(|x| x == valor) {
         Some(posicion) => posicion as i64,
@@ -690,45 +855,55 @@ fn culebra_posicion_de<T: PartialEq + CulebraMostrar>(lista: &CulebraLista<T>, v
     }
 }
 
+#[track_caller]
 fn culebra_contar<T: PartialEq>(lista: &CulebraLista<T>, valor: &T) -> i64 {
     lista.borrow().iter().filter(|x| *x == valor).count() as i64
 }
 
 /// Lee algo de una estructura y suelta el préstamo antes de regresar.
+#[track_caller]
 fn culebra_leer<T, R>(objeto: &Rc<RefCell<T>>, leer: impl FnOnce(&T) -> R) -> R {
     leer(&objeto.borrow())
 }
 
+#[track_caller]
 fn culebra_letra(texto: &str, indice: i64) -> Rc<str> {
     let largo = texto.chars().count();
     let posicion = culebra_posicion(indice, largo, "del texto", "letra");
     texto.chars().nth(posicion).map(|c| Rc::from(c.to_string())).unwrap_or_else(|| Rc::from(""))
 }
 
+#[track_caller]
 fn culebra_letras(texto: &str) -> Vec<Rc<str>> {
     texto.chars().map(|c| Rc::from(c.to_string())).collect()
 }
 
+#[track_caller]
 fn culebra_texto_en(parte: &str, texto: &str) -> bool {
     texto.contains(parte)
 }
 
+#[track_caller]
 fn culebra_minusculas(texto: &str) -> Rc<str> {
     Rc::from(texto.to_lowercase())
 }
 
+#[track_caller]
 fn culebra_mayusculas(texto: &str) -> Rc<str> {
     Rc::from(texto.to_uppercase())
 }
 
+#[track_caller]
 fn culebra_recortar(texto: &str) -> Rc<str> {
     Rc::from(texto.trim())
 }
 
+#[track_caller]
 fn culebra_separar(texto: &str) -> CulebraLista<Rc<str>> {
     culebra_lista(texto.split_whitespace().map(Rc::from).collect())
 }
 
+#[track_caller]
 fn culebra_separar_con(texto: &str, separador: &str) -> CulebraLista<Rc<str>> {
     if separador.is_empty() {
         culebra_falla("el separador no puede ser un texto vacío");
@@ -736,19 +911,23 @@ fn culebra_separar_con(texto: &str, separador: &str) -> CulebraLista<Rc<str>> {
     culebra_lista(texto.split(separador).map(Rc::from).collect())
 }
 
+#[track_caller]
 fn culebra_reemplazar(texto: &str, viejo: &str, nuevo: &str) -> Rc<str> {
     Rc::from(texto.replace(viejo, nuevo))
 }
 
+#[track_caller]
 fn culebra_empieza_con(texto: &str, inicio: &str) -> bool {
     texto.starts_with(inicio)
 }
 
+#[track_caller]
 fn culebra_termina_con(texto: &str, fin: &str) -> bool {
     texto.ends_with(fin)
 }
 
 /// La posición (en letras) donde aparece `parte`, o -1 si no aparece, como `find` en Python.
+#[track_caller]
 fn culebra_buscar(texto: &str, parte: &str) -> i64 {
     match texto.find(parte) {
         Some(bytes) => texto[..bytes].chars().count() as i64,
@@ -756,10 +935,12 @@ fn culebra_buscar(texto: &str, parte: &str) -> i64 {
     }
 }
 
+#[track_caller]
 fn culebra_contar_texto(texto: &str, parte: &str) -> i64 {
     texto.matches(parte).count() as i64
 }
 
+#[track_caller]
 fn culebra_juntar(separador: &str, partes: &CulebraLista<Rc<str>>) -> Rc<str> {
     let partes = partes.borrow();
     let partes: Vec<&str> = partes.iter().map(|parte| &**parte).collect();
@@ -767,9 +948,23 @@ fn culebra_juntar(separador: &str, partes: &CulebraLista<Rc<str>>) -> Rc<str> {
 }
 "#;
 
-const PRINCIPAL: &str = r#"fn main() {
+const PRINCIPAL: &str = r#"/// La línea de Culebra que corresponde a una línea de este archivo, con la tabla de los
+/// comentarios `// archivo.clb:N` que preceden a cada sentencia.
+fn culebra_linea_de(linea_rust: u32) -> u32 {
+    match CULEBRA_LINEAS.binary_search_by_key(&linea_rust, |(rust, _)| *rust) {
+        Ok(i) => CULEBRA_LINEAS[i].1,
+        Err(0) => 0,
+        Err(i) => CULEBRA_LINEAS[i - 1].1,
+    }
+}
+
+fn main() {
     std::panic::set_hook(Box::new(|informacion| {
+        let aqui = informacion.location().map(|l| culebra_linea_de(l.line())).unwrap_or(0);
+        let pedida = CULEBRA_LINEA.with(|c| c.replace(0));
+        let linea = if pedida > 0 { pedida } else { aqui };
         if CULEBRA_EN_HILO.with(|c| c.get()) {
+            CULEBRA_LINEA.with(|c| c.set(linea));
             return;
         }
         let mensaje = informacion
@@ -779,6 +974,9 @@ const PRINCIPAL: &str = r#"fn main() {
             .or_else(|| informacion.payload().downcast_ref::<&str>().copied())
             .unwrap_or("error desconocido");
         eprintln!("error al ejecutar el programa: {mensaje}");
+        if linea > 0 {
+            eprintln!(" --> {CULEBRA_ARCHIVO}:{linea}");
+        }
     }));
     cul_principal();
 }
@@ -942,7 +1140,25 @@ fn culebra_llamar<T>(funcion: impl FnOnce() -> T) -> PyResult<T> {
 
 pub fn generar(programa: &Programa, archivo: &str) -> String {
     let mut rust = generar_sin_principal(programa, archivo);
-    rust.push('\n');
+    // La tabla va al final para no mover ninguna línea de las que describe.
+    let marca = format!("// {archivo}:");
+    let lineas: Vec<String> = rust
+        .lines()
+        .enumerate()
+        .filter_map(|(i, linea)| {
+            let numero = linea
+                .trim_start()
+                .strip_prefix(&marca)?
+                .parse::<u32>()
+                .ok()?;
+            Some(format!("({}, {numero})", i + 1))
+        })
+        .collect();
+    let _ = write!(
+        rust,
+        "\nconst CULEBRA_ARCHIVO: &str = {archivo:?};\nstatic CULEBRA_LINEAS: &[(u32, u32)] = &[{}];\n\n",
+        lineas.join(", ")
+    );
     rust.push_str(PRINCIPAL);
     rust
 }
@@ -1488,7 +1704,7 @@ impl Generador {
         );
         self.linea(
             adentro,
-            "if let Some(culebra_mensaje) = culebra_error { culebra_falla(&culebra_mensaje); }",
+            "if let Some((culebra_mensaje, culebra_linea)) = culebra_error { culebra_falla_en(&culebra_mensaje, culebra_linea); }",
         );
         self.linea(dentro, "} else {");
         let texto = format!("for mut {} in {inicio_v}..{fin_v} {{", variable(nombre));
@@ -1917,6 +2133,23 @@ fn expresion_rust(expresion: &Expresion) -> String {
             metodo,
             argumentos,
         } => metodo_rust(objeto, metodo, argumentos),
+        FormaExpresion::Biblioteca {
+            funcion,
+            argumentos,
+        } => {
+            // Los valores compartidos se prestan; los números se pasan tal cual.
+            let argumentos: Vec<String> = argumentos
+                .iter()
+                .map(|argumento| {
+                    if argumento.tipo.es_copia() {
+                        expresion_rust(argumento)
+                    } else {
+                        format!("&{}", prestado(argumento))
+                    }
+                })
+                .collect();
+            format!("culebra_{funcion}({})", argumentos.join(", "))
+        }
         FormaExpresion::Argumentos => {
             "culebra_lista(std::env::args().skip(1).map(|a| Rc::from(a.as_str())).collect::<Vec<Rc<str>>>())".to_string()
         }

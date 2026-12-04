@@ -65,6 +65,7 @@ pub fn semillas(variable_cantidad: &str, por_defecto: u64) -> Vec<u64> {
 /// detuvo por tiempo.
 pub fn ejecutar_con_limite(comando: &mut Command, limite: Duration) -> Option<Output> {
     let mut hijo = comando
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

@@ -1,1 +1,2 @@
 error al ejecutar el programa: no pude leer el archivo 'no/existe.txt': no existe
+ --> archivo_inexistente.clb:5

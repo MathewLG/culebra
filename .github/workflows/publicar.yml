@@ -1,0 +1,80 @@
+name: Publicar
+
+# Al subir una etiqueta v0.2.0, v1.0.0..., se compilan los binarios de culebra para tres
+# sistemas, se crea el release con ellos y, si existe el secreto CARGO_REGISTRY_TOKEN, se
+# publica en crates.io.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  binarios:
+    name: Binario para ${{ matrix.nombre }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            nombre: linux-x86_64
+            archivo: culebra
+          - os: macos-latest
+            nombre: macos-arm64
+            archivo: culebra
+          - os: windows-latest
+            nombre: windows-x86_64
+            archivo: culebra.exe
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Compilar
+        run: cargo build --release --locked
+      - name: Empaquetar
+        shell: bash
+        run: |
+          carpeta="culebra-${GITHUB_REF_NAME}-${{ matrix.nombre }}"
+          mkdir "$carpeta"
+          cp "target/release/${{ matrix.archivo }}" README.md LICENSE-MIT LICENSE-APACHE CHANGELOG.md "$carpeta/"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            7z a "$carpeta.zip" "$carpeta" > /dev/null
+          else
+            tar czf "$carpeta.tar.gz" "$carpeta"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nombre }}
+          path: culebra-*.*z*
+
+  release:
+    name: Crear el release
+    needs: binarios
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: paquetes
+          merge-multiple: true
+      - name: Notas de la versión
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '$0 ~ "^## \\[?"v"\\]?" {dentro=1; next} /^## / {dentro=0} dentro' CHANGELOG.md > notas.md
+      - name: Publicar el release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" paquetes/* --title "Culebra $GITHUB_REF_NAME" --notes-file notas.md
+
+  crates:
+    name: Publicar en crates.io
+    needs: release
+    runs-on: ubuntu-latest
+    env:
+      CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Publicar
+        if: env.CARGO_REGISTRY_TOKEN != ''
+        run: cargo publish --locked

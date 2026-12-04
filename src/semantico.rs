@@ -11,8 +11,18 @@ use crate::ir::{self, FormaExpresion, FormaSentencia, Parte, Tipo};
 use crate::sugerencias;
 
 /// Nombres que Culebra ya usa para sus funciones integradas.
-const INTEGRADAS: [&str; 9] = [
-    "imprimir", "texto", "entero", "decimal", "longitud", "rango", "algo", "ok", "error",
+const INTEGRADAS: [&str; 11] = [
+    "imprimir",
+    "texto",
+    "entero",
+    "decimal",
+    "longitud",
+    "rango",
+    "algo",
+    "ok",
+    "error",
+    "leer_línea",
+    "leer_linea",
 ];
 
 /// Nombres de tipos que no se pueden usar para una estructura.
@@ -1550,6 +1560,16 @@ impl Revisor<'_> {
         if matches!(nombre, "algo" | "ok" | "error") {
             return self.envolver(nombre, argumentos, posicion, esperado);
         }
+        if matches!(nombre, "leer_línea" | "leer_linea") {
+            return self.biblioteca(
+                "leer_linea",
+                "leer_línea",
+                argumentos,
+                &[],
+                Tipo::Opcion(Box::new(Tipo::Texto)),
+                posicion,
+            );
+        }
         if !INTEGRADAS.contains(&nombre) {
             if let Some(campos) = self.definiciones.estructuras.get(nombre) {
                 let valores = self.ordenar_argumentos(
@@ -1989,12 +2009,35 @@ impl Revisor<'_> {
             && self.modulos.contains(modulo)
             && self.buscar(modulo).is_none()
         {
+            match nombre {
+                "salir" => {
+                    return self.biblioteca(
+                        "sistema_salir",
+                        "sistema.salir",
+                        argumentos,
+                        &[Tipo::Entero],
+                        Tipo::Nada,
+                        posicion,
+                    );
+                }
+                "variable" => {
+                    return self.biblioteca(
+                        "sistema_variable",
+                        "sistema.variable",
+                        argumentos,
+                        &[Tipo::Texto],
+                        Tipo::Opcion(Box::new(Tipo::Texto)),
+                        posicion,
+                    );
+                }
+                _ => {}
+            }
             if nombre != "argumentos" || !argumentos.is_empty() {
                 return Err(Error::nuevo(
                     format!("el módulo sistema no tiene la función '{nombre}' con esos argumentos"),
                     posicion,
                 )
-                .con_ayuda("su única función es argumentos(), sin argumentos"));
+                .con_ayuda("sus funciones son: argumentos(), variable(nombre) y salir(código)"));
             }
             return Ok(ir::Expresion {
                 tipo: Tipo::Lista(Box::new(Tipo::Texto)),
@@ -2221,6 +2264,54 @@ impl Revisor<'_> {
         })
     }
 
+    /// Una llamada a la biblioteca estándar con una firma fija. `visible` es como se escribe
+    /// en Culebra, para los mensajes.
+    fn biblioteca(
+        &mut self,
+        funcion: &str,
+        visible: &str,
+        argumentos: &[ast::Argumento],
+        parametros: &[Tipo],
+        retorno: Tipo,
+        posicion: Posicion,
+    ) -> Result<ir::Expresion, Error> {
+        let argumentos = sin_nombres(visible, argumentos)?;
+        if argumentos.len() != parametros.len() {
+            return Err(Error::nuevo(
+                format!(
+                    "{visible} recibe {} argumento{} y le diste {}",
+                    parametros.len(),
+                    if parametros.len() == 1 { "" } else { "s" },
+                    argumentos.len()
+                ),
+                posicion,
+            ));
+        }
+        let mut valores = Vec::new();
+        for (k, (argumento, esperado)) in argumentos.iter().zip(parametros).enumerate() {
+            let valor = self.valor(argumento)?;
+            let valor = convertir(valor, esperado).map_err(|valor| {
+                Error::nuevo(
+                    format!(
+                        "el argumento {} de {visible} debe ser {} y es {}",
+                        k + 1,
+                        esperado.nombre(),
+                        valor.tipo.nombre()
+                    ),
+                    argumento.posicion(),
+                )
+            })?;
+            valores.push(valor);
+        }
+        Ok(ir::Expresion {
+            tipo: retorno,
+            forma: FormaExpresion::Biblioteca {
+                funcion: funcion.to_string(),
+                argumentos: valores,
+            },
+        })
+    }
+
     fn funcion_de_archivo(
         &mut self,
         nombre: &str,
@@ -2228,6 +2319,40 @@ impl Revisor<'_> {
         posicion: Posicion,
     ) -> Result<ir::Expresion, Error> {
         let canonico = sin_acentos(nombre);
+        let texto = Tipo::Texto;
+        match canonico.as_str() {
+            "escribir" | "agregar" => {
+                return self.biblioteca(
+                    &format!("archivo_{canonico}"),
+                    &format!("archivo.{nombre}"),
+                    argumentos,
+                    &[texto.clone(), texto],
+                    Tipo::Nada,
+                    posicion,
+                );
+            }
+            "existe" => {
+                return self.biblioteca(
+                    "archivo_existe",
+                    "archivo.existe",
+                    argumentos,
+                    &[texto],
+                    Tipo::Booleano,
+                    posicion,
+                );
+            }
+            "borrar" => {
+                return self.biblioteca(
+                    "archivo_borrar",
+                    "archivo.borrar",
+                    argumentos,
+                    &[texto],
+                    Tipo::Nada,
+                    posicion,
+                );
+            }
+            _ => {}
+        }
         let retorno = match canonico.as_str() {
             "lineas" => Tipo::Lista(Box::new(Tipo::Texto)),
             "leer" => Tipo::Texto,
@@ -2236,7 +2361,7 @@ impl Revisor<'_> {
                     format!("el módulo archivo no tiene la función '{nombre}'"),
                     posicion,
                 )
-                .con_ayuda("sus funciones son: leer, líneas"));
+                .con_ayuda("sus funciones son: leer, líneas, escribir, agregar, existe, borrar"));
             }
         };
         let argumentos = sin_nombres(nombre, argumentos)?;

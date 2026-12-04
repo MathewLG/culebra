@@ -1,1 +1,2 @@
 error al ejecutar el programa: el separador no puede ser un texto vacío
+ --> separador_vacio.clb:3

@@ -734,6 +734,12 @@ impl Generador {
                         (Tipo::ResultadoEntero, "es_ok"),
                         (Tipo::ResultadoEntero, "es_error"),
                     ]);
+                    // Sin entrada estándar, leer_línea() siempre da nada.
+                    if self.azar.probabilidad(10) {
+                        return format!("leer_línea().{metodo}()")
+                            .replace("es_ok", "es_algo")
+                            .replace("es_error", "es_nada");
+                    }
                     format!("{}.{metodo}()", self.expresion(tipo, p))
                 }
                 5 => {

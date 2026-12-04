@@ -1,1 +1,2 @@
 error al ejecutar el programa: una multiplicación dio un resultado que no cabe en un Entero
+ --> desborde_multiplicacion.clb:3

@@ -250,6 +250,13 @@ pub enum FormaExpresion {
     },
     /// `sistema.argumentos()`: los argumentos con que se llamó al programa.
     Argumentos,
+    /// Una función de la biblioteca estándar, por su nombre interno (`archivo_escribir`,
+    /// `leer_linea`): el generador llama a `culebra_<funcion>` y el traductor a `_<funcion>`.
+    /// Los argumentos ya tienen el tipo de la firma.
+    Biblioteca {
+        funcion: String,
+        argumentos: Vec<Expresion>,
+    },
     /// Una función del módulo `archivo`, por su nombre sin acentos.
     Archivo {
         funcion: String,

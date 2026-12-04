@@ -1,1 +1,2 @@
 error al ejecutar el programa: 'b' no está en la lista
+ --> posicion_inexistente.clb:4
