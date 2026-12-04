@@ -8,6 +8,9 @@
 //! (no hay recursión), los rangos son cortos y cada `mientras` es un contador que avanza
 //! al inicio de su cuerpo, de modo que un `continuar` no lo deja girando para siempre.
 //!
+//! Si hay Python, cada programa también se traduce a Python y las dos versiones deben
+//! imprimir exactamente lo mismo: es la prueba diferencial del compilador.
+//!
 //! `CULEBRA_ALEATORIOS` cambia cuántos programas se generan; `CULEBRA_SEMILLA` repite uno.
 
 mod comun;
@@ -912,6 +915,7 @@ fn es_division(operador: &str) -> bool {
 fn programas_al_azar_compilan_y_terminan() {
     let mut fallas = Vec::new();
     let semillas = comun::semillas("CULEBRA_ALEATORIOS", 10);
+    let python = comun::python();
     let mut completos = 0;
     for &semilla in &semillas {
         let fuente = Generador::nuevo(semilla).programa();
@@ -943,6 +947,25 @@ fn programas_al_azar_compilan_y_terminan() {
             completos += 1;
         } else if !error_de_ejecucion {
             reportar(format!("terminó mal ({}):\n{stderr}", salida.status));
+            continue;
+        }
+        // La traducción a Python tiene que hacer exactamente lo mismo.
+        if let Some(python) = &python {
+            let Some(en_python) =
+                comun::correr_en_python(python, &fuente, &nombre, Duration::from_secs(120))
+            else {
+                reportar("la versión en Python no terminó a tiempo".to_string());
+                continue;
+            };
+            let (rust, python) = (
+                comun::Resultado::de(&salida),
+                comun::Resultado::de(&en_python),
+            );
+            if rust != python {
+                reportar(format!(
+                    "Rust y Python no coinciden:\n--- Rust\n{rust:#?}\n--- Python\n{python:#?}"
+                ));
+            }
         }
     }
     assert!(

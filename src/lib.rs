@@ -1,13 +1,14 @@
 //! Culebra: un lenguaje de programación en español que compila a Rust.
 //!
 //! La tubería es: texto → [`lexico`] → [`sintactico`] → [`semantico`] (produce el [`ir`])
-//! → [`generador`] → Rust.
+//! → [`generador`] → Rust. El mismo IR también se traduce a Python con [`python`].
 
 pub mod ast;
 pub mod error;
 pub mod generador;
 pub mod ir;
 pub mod lexico;
+pub mod python;
 pub mod semantico;
 pub mod sintactico;
 
@@ -21,6 +22,16 @@ pub fn compilar_a_rust(fuente: &str, archivo: &str) -> Result<String, Error> {
     let programa = sintactico::analizar(&tokens)?;
     let revisado = semantico::revisar(&programa)?;
     Ok(generador::generar(&revisado, archivo))
+}
+
+/// Traduce el código de un archivo `.clb` a Python, con la misma salida que el programa
+/// compilado.
+pub fn traducir_a_python(fuente: &str, archivo: &str) -> Result<String, Error> {
+    let fuente = normalizar(fuente);
+    let tokens = lexico::analizar(&fuente)?;
+    let programa = sintactico::analizar(&tokens)?;
+    let revisado = semantico::revisar(&programa)?;
+    Ok(python::traducir(&revisado, archivo))
 }
 
 /// Une las letras escritas con un acento combinado (por ejemplo una `o` seguida del acento

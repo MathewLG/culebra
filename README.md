@@ -60,7 +60,7 @@ Como en Python, una lista o una estructura se comparte: después de `b = a`, un 
 
 El hito de la fase 2 se cumple: el programa de conteo de palabras del documento de diseño ([`tests/programas/conteo_de_palabras.clb`](tests/programas/conteo_de_palabras.clb)) compila y da el mismo resultado que su versión en Python.
 
-Lo que sigue (fase 3): errores que enseñan y la traducción de Culebra a Python para las pruebas diferenciales.
+Lo que sigue (fase 3): errores que enseñan. La traducción a Python y las pruebas diferenciales ya están.
 
 ## Uso
 
@@ -72,7 +72,10 @@ cargo install --path .
 culebra correr programa.clb                 # compila y ejecuta
 culebra compilar programa.clb -o programa   # crea un ejecutable
 culebra ver-rust programa.clb               # muestra el Rust generado
+culebra traducir --a python programa.clb    # lo traduce a Python
 ```
+
+`traducir --a python` genera Python legible que imprime exactamente lo mismo que el programa compilado, incluidos los errores al ejecutar: los desbordes de `Entero` se imitan aunque Python no tenga límite para los enteros. Sirve como salida de emergencia, y el compilador lo usa para probarse a sí mismo.
 
 Los archivos de Culebra usan la extensión `.clb`.
 
@@ -110,6 +113,7 @@ src/
 - **Doradas:** `tests/programas` (cada `.clb` con su `.salida` esperada, y un `.error` si debe fallar al ejecutar) y `tests/errores` (cada `.clb` con el `.error` de compilación que debe mostrar). Para agregar un caso basta con crear los archivos.
 - **Programas al azar** (`tests/aleatorios.rs`): genera programas bien tipados, los compila con `rustc` y los ejecuta. Culebra debe aceptarlos, el Rust generado debe compilar y el programa debe terminar.
 - **Fuzzing** (`tests/sin_panico.rs`): daña al azar los programas de prueba y revisa que el compilador nunca truene y que el Rust de lo que acepta compile.
+- **Diferenciales** (`tests/diferencial.rs` y los programas al azar): cada programa también se traduce a Python, y las dos versiones deben imprimir exactamente lo mismo. Si no coinciden, hay un error en uno de los dos generadores. Necesitan Python 3.8 o posterior; sin Python, se omiten con un aviso.
 
 Las dos últimas usan una semilla para que cualquier falla se pueda repetir:
 

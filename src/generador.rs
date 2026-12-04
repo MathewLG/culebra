@@ -71,19 +71,37 @@ fn culebra_dividir(a: f64, b: f64) -> f64 {
     a / b
 }
 
-fn culebra_dividir_piso(a: f64, b: f64) -> f64 {
+/// `//` y `%` con Decimales calculados igual que CPython (`float_divmod`): 1 // 0.1 da 9.0,
+/// no 10.0, porque 0.1 no es exactamente un décimo.
+fn culebra_divmod_decimal(a: f64, b: f64) -> (f64, f64) {
     if b == 0.0 {
         culebra_falla("división entre cero");
     }
-    (a / b).floor()
+    let mut residuo = a % b;
+    let mut cociente = (a - residuo) / b;
+    if residuo != 0.0 {
+        if (b < 0.0) != (residuo < 0.0) {
+            residuo += b;
+            cociente -= 1.0;
+        }
+    } else {
+        residuo = 0.0_f64.copysign(b);
+    }
+    let piso = if cociente != 0.0 {
+        let piso = cociente.floor();
+        if cociente - piso > 0.5 { piso + 1.0 } else { piso }
+    } else {
+        0.0_f64.copysign(a / b)
+    };
+    (piso, residuo)
+}
+
+fn culebra_dividir_piso(a: f64, b: f64) -> f64 {
+    culebra_divmod_decimal(a, b).0
 }
 
 fn culebra_residuo_decimal(a: f64, b: f64) -> f64 {
-    if b == 0.0 {
-        culebra_falla("división entre cero");
-    }
-    let residuo = a % b;
-    if residuo != 0.0 && ((residuo < 0.0) != (b < 0.0)) { residuo + b } else { residuo }
+    culebra_divmod_decimal(a, b).1
 }
 
 fn culebra_a_entero(x: f64) -> i64 {
@@ -974,14 +992,19 @@ impl Generador {
             format!("culebra_siguiente_{n}"),
         );
         let dentro = nivel + 1;
+        // Se evalúan en el orden escrito, como los argumentos de `range` en Python.
         self.linea(nivel, "{");
         self.linea(
             dentro,
-            &format!("let {paso_v}: i64 = {};", expresion_rust(paso)),
+            &format!("let mut {siguiente_v}: i64 = {};", expresion_rust(inicio)),
         );
         self.linea(
             dentro,
             &format!("let {fin_v}: i64 = {};", expresion_rust(fin)),
+        );
+        self.linea(
+            dentro,
+            &format!("let {paso_v}: i64 = {};", expresion_rust(paso)),
         );
         self.linea(dentro, &format!("if {paso_v} == 0 {{"));
         self.linea(
@@ -989,10 +1012,6 @@ impl Generador {
             "culebra_falla(\"el paso de rango no puede ser cero\");",
         );
         self.linea(dentro, "}");
-        self.linea(
-            dentro,
-            &format!("let mut {siguiente_v}: i64 = {};", expresion_rust(inicio)),
-        );
         self.linea(
             dentro,
             &format!(

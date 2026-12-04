@@ -131,3 +131,79 @@ pub fn compilar_culebra(fuente: &str, nombre: &str) -> Output {
     let _ = fs::remove_file(&ejecutable);
     salida
 }
+
+/// El intérprete de Python para las pruebas diferenciales, si hay uno. Con
+/// `CULEBRA_EXIGIR_PYTHON` (como en CI), su ausencia es un error en lugar de un aviso.
+pub fn python() -> Option<String> {
+    for candidato in ["python3", "python"] {
+        let salida = Command::new(candidato)
+            .args(["-c", "import sys; print(sys.version_info >= (3, 8))"])
+            .output();
+        if let Ok(salida) = salida
+            && String::from_utf8_lossy(&salida.stdout).trim() == "True"
+        {
+            return Some(candidato.to_string());
+        }
+    }
+    assert!(
+        env::var("CULEBRA_EXIGIR_PYTHON").is_err(),
+        "no encontré Python 3.8 o posterior y CULEBRA_EXIGIR_PYTHON pide que exista"
+    );
+    eprintln!("aviso: no encontré Python 3.8 o posterior; se omiten las pruebas diferenciales");
+    None
+}
+
+/// Lo que hizo un programa: su salida, sus errores y si terminó con error de ejecución.
+#[derive(Debug, PartialEq)]
+pub struct Resultado {
+    pub salida: String,
+    pub errores: String,
+    pub exito: bool,
+}
+
+impl Resultado {
+    pub fn de(salida: &Output) -> Self {
+        // Windows escribe fin de línea \r\n; para comparar, todo se lleva a \n.
+        let limpiar = |bytes: &[u8]| String::from_utf8_lossy(bytes).replace("\r\n", "\n");
+        Resultado {
+            salida: limpiar(&salida.stdout),
+            errores: limpiar(&salida.stderr),
+            exito: salida.status.success(),
+        }
+    }
+}
+
+/// Traduce un programa a Python y lo ejecuta. `None` si no terminó a tiempo.
+pub fn correr_en_python(
+    python: &str,
+    fuente: &str,
+    nombre: &str,
+    limite: Duration,
+) -> Option<Output> {
+    let carpeta = env::temp_dir().join(format!("culebra-python-{}", std::process::id()));
+    fs::create_dir_all(&carpeta).expect("no pude crear la carpeta temporal");
+    let archivo = carpeta.join(nombre);
+    fs::write(&archivo, fuente).expect("no pude escribir el programa");
+    let traduccion = Command::new(env!("CARGO_BIN_EXE_culebra"))
+        .args(["traducir", "--a", "python"])
+        .arg(&archivo)
+        .output()
+        .expect("no pude lanzar culebra");
+    assert!(
+        traduccion.status.success(),
+        "Culebra no pudo traducir {nombre} a Python:\n{}",
+        String::from_utf8_lossy(&traduccion.stderr)
+    );
+    let programa = archivo.with_extension("py");
+    fs::write(&programa, &traduccion.stdout).expect("no pude escribir el Python");
+    let mut comando = Command::new(python);
+    comando
+        .arg(&programa)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env("PYTHONIOENCODING", "utf-8")
+        .env("PYTHONUTF8", "1");
+    let resultado = ejecutar_con_limite(&mut comando, limite);
+    let _ = fs::remove_file(&archivo);
+    let _ = fs::remove_file(&programa);
+    resultado
+}

@@ -1,0 +1,10 @@
+# // y % con Decimales se calculan igual que en Python: 0.1 no es exactamente un décimo.
+función principal():
+    imprimir(1 // 0.1, 1 % 0.1, -7.5 // 2, -7.5 % 2, 7.5 % -2)
+    imprimir(-0.0 % 5, 0.0 % -5, -1e-300 // 1e300, 5.5 // -0.5)
+    para i en rango(marca(1), marca(10), marca(4)):
+        imprimir(i)
+
+función marca(n: Entero) -> Entero:
+    imprimir("evalúo", n)
+    regresa n
