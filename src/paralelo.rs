@@ -316,6 +316,7 @@ impl Revision<'_> {
                 Err("imprime, y la salida tiene que salir en orden".to_string())
             }
             FormaExpresion::Archivo { .. } => Err("usa archivos".to_string()),
+            FormaExpresion::Argumentos => Err("lee los argumentos del programa".to_string()),
             FormaExpresion::Externa { modulo, .. } => Err(format!(
                 "llama al crate {modulo}, que podría no ser seguro entre hilos"
             )),

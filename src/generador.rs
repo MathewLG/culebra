@@ -1917,6 +1917,9 @@ fn expresion_rust(expresion: &Expresion) -> String {
             metodo,
             argumentos,
         } => metodo_rust(objeto, metodo, argumentos),
+        FormaExpresion::Argumentos => {
+            "culebra_lista(std::env::args().skip(1).map(|a| Rc::from(a.as_str())).collect::<Vec<Rc<str>>>())".to_string()
+        }
         FormaExpresion::Nada => format!("None::<{}>", tipo_interno(&expresion.tipo, 0)),
         FormaExpresion::Algo(valor) => format!("Some({})", expresion_rust(valor)),
         FormaExpresion::Ok(valor) => format!(

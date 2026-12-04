@@ -1,0 +1,889 @@
+# Culebra escrito en Culebra: el compilador de la fase 6.
+#
+# Compila el subconjunto de Culebra con el que está escrito él mismo: funciones,
+# estructuras, listas, diccionarios, textos con expresiones, si, mientras, para y los
+# métodos más comunes. No revisa tipos ni da errores amables: confía en que el programa ya
+# pasó por el compilador principal, y deja que Rust deduzca los tipos con los rasgos de
+# autocompilador/apoyo.rs.
+#
+# Uso: culebra programa.clb apoyo.rs > programa.rs
+
+usar es::archivo
+usar es::sistema
+
+estructura Token:
+    clase: Texto
+    valor: Texto
+    linea: Entero
+
+estructura Nodo:
+    clase: Texto
+    valor: Texto
+    hijos: Lista[Nodo]
+    cuerpo: Lista[Nodo]
+    resto: Lista[Nodo]
+    linea: Entero
+
+estructura Analizador:
+    tokens: Lista[Token]
+    pos: Entero
+
+estructura Generador:
+    lineas: Lista[Texto]
+    ambitos: Lista[Lista[Texto]]
+    contador: Entero
+    campos: Diccionario[Texto, Lista[Texto]]
+
+# Culebra no tiene excepciones: un error detiene el programa con un índice fuera de rango.
+función fallar(mensaje: Texto, linea: Entero):
+    imprimir("error en la línea {linea}: {mensaje}")
+    nada_que_leer = Lista[Entero]()
+    imprimir(nada_que_leer[0])
+
+# ---- Análisis léxico ----
+
+función es_letra(c: Texto) -> Booleano:
+    si c >= "a" y c <= "z":
+        regresa verdadero
+    si c >= "A" y c <= "Z":
+        regresa verdadero
+    regresa c == "_" o c en "áéíóúüñÁÉÍÓÚÜÑ"
+
+función es_digito(c: Texto) -> Booleano:
+    regresa c >= "0" y c <= "9"
+
+función es_espacio(c: Texto) -> Booleano:
+    regresa c != "\n" y c.recortar() == ""
+
+función juntar(letras: Lista[Texto], desde: Entero, hasta: Entero) -> Texto:
+    partes = Lista[Texto]()
+    para k en rango(desde, hasta):
+        partes.agregar(letras[k])
+    regresa "".unir(partes)
+
+función analizar_lexico(fuente: Texto) -> Lista[Token]:
+    letras = [c para c en fuente]
+    n = longitud(letras)
+    tokens = Lista[Token]()
+    niveles = [0]
+    abiertos = 0
+    i = 0
+    linea = 1
+    al_inicio = verdadero
+    mientras i < n:
+        si al_inicio y abiertos == 0:
+            sangria = 0
+            mientras i < n y letras[i] == " ":
+                sangria += 1
+                i += 1
+            si i >= n:
+                romper
+            c = letras[i]
+            si c == "\n":
+                linea += 1
+                i += 1
+                continuar
+            si c == "#":
+                mientras i < n y letras[i] != "\n":
+                    i += 1
+                continuar
+            si es_espacio(c):
+                i += 1
+                continuar
+            si sangria > niveles[longitud(niveles) - 1]:
+                niveles.agregar(sangria)
+                tokens.agregar(Token("indent", "", linea))
+            mientras sangria < niveles[longitud(niveles) - 1]:
+                niveles.sacar()
+                tokens.agregar(Token("dedent", "", linea))
+            al_inicio = falso
+            continuar
+        c = letras[i]
+        si c == "\n":
+            si abiertos == 0:
+                tokens.agregar(Token("nl", "", linea))
+                al_inicio = verdadero
+            linea += 1
+            i += 1
+        sino si es_espacio(c):
+            i += 1
+        sino si c == "#":
+            mientras i < n y letras[i] != "\n":
+                i += 1
+        sino si es_letra(c):
+            j = i
+            mientras j < n y (es_letra(letras[j]) o es_digito(letras[j])):
+                j += 1
+            palabra = juntar(letras, i, j)
+            si palabra == "funcion":
+                palabra = "función"
+            tokens.agregar(Token("nombre", palabra, linea))
+            i = j
+        sino si es_digito(c):
+            j = i
+            clase = "entero"
+            mientras j < n:
+                d = letras[j]
+                si es_digito(d) o d == "_":
+                    j += 1
+                sino si d == "." y j + 1 < n y es_digito(letras[j + 1]):
+                    clase = "decimal"
+                    j += 1
+                sino si (d == "e" o d == "E") y j + 1 < n:
+                    clase = "decimal"
+                    j += 1
+                    si letras[j] == "+" o letras[j] == "-":
+                        j += 1
+                sino:
+                    romper
+            tokens.agregar(Token(clase, juntar(letras, i, j).reemplazar("_", ""), linea))
+            i = j
+        sino si c == "\"":
+            j = i + 1
+            mientras j < n y letras[j] != "\"":
+                si letras[j] == "\\":
+                    j += 1
+                j += 1
+            tokens.agregar(Token("texto", juntar(letras, i + 1, j), linea))
+            i = j + 1
+        sino:
+            dos = c
+            si i + 1 < n:
+                dos = c + letras[i + 1]
+            tres = dos
+            si i + 2 < n:
+                tres = dos + letras[i + 2]
+            operador = c
+            si tres == "//=":
+                operador = tres
+            sino si dos en ["==", "!=", "<=", ">=", "->", "+=", "-=", "*=", "%=", "//", "::"]:
+                operador = dos
+            si operador == "(" o operador == "[" o operador == "{{":
+                abiertos += 1
+            si operador == ")" o operador == "]" o operador == "}}":
+                abiertos -= 1
+            tokens.agregar(Token("op", operador, linea))
+            i += longitud(operador)
+    si no al_inicio:
+        tokens.agregar(Token("nl", "", linea))
+    mientras longitud(niveles) > 1:
+        niveles.sacar()
+        tokens.agregar(Token("dedent", "", linea))
+    tokens.agregar(Token("fin", "", linea))
+    regresa tokens
+
+# ---- Análisis sintáctico ----
+
+función nodo(clase: Texto, valor: Texto, linea: Entero) -> Nodo:
+    regresa Nodo(clase, valor, Lista[Nodo](), Lista[Nodo](), Lista[Nodo](), linea)
+
+función ver(a: Analizador) -> Token:
+    regresa a.tokens[a.pos]
+
+función mira(a: Analizador, valor: Texto) -> Booleano:
+    t = a.tokens[a.pos]
+    regresa (t.clase == "op" o t.clase == "nombre") y t.valor == valor
+
+función avanzar(a: Analizador) -> Token:
+    t = a.tokens[a.pos]
+    a.pos += 1
+    regresa t
+
+función esperar(a: Analizador, valor: Texto) -> Token:
+    t = avanzar(a)
+    si t.valor != valor y t.clase != valor:
+        fallar("esperaba '{valor}' y encontré '{t.valor}'", t.linea)
+    regresa t
+
+función analizar_programa(tokens: Lista[Token]) -> Nodo:
+    a = Analizador(tokens, 0)
+    programa = nodo("programa", "", 1)
+    mientras ver(a).clase != "fin":
+        t = ver(a)
+        si t.clase == "nl":
+            avanzar(a)
+        sino si mira(a, "usar"):
+            avanzar(a)
+            ruta = avanzar(a).valor
+            mientras mira(a, "::"):
+                avanzar(a)
+                ruta = ruta + "::" + avanzar(a).valor
+            esperar(a, "nl")
+            programa.hijos.agregar(nodo("usar", ruta, t.linea))
+        sino si mira(a, "estructura"):
+            programa.hijos.agregar(definir_estructura(a))
+        sino si mira(a, "función"):
+            programa.hijos.agregar(definir_funcion(a))
+        sino:
+            fallar("esperaba una función o una estructura", t.linea)
+    regresa programa
+
+función tipo(a: Analizador) -> Nodo:
+    t = avanzar(a)
+    n = nodo("tipo", t.valor, t.linea)
+    si mira(a, "["):
+        avanzar(a)
+        n.hijos.agregar(tipo(a))
+        mientras mira(a, ","):
+            avanzar(a)
+            n.hijos.agregar(tipo(a))
+        esperar(a, "]")
+    regresa n
+
+función definir_estructura(a: Analizador) -> Nodo:
+    t = esperar(a, "estructura")
+    n = nodo("estructura", avanzar(a).valor, t.linea)
+    esperar(a, ":")
+    esperar(a, "nl")
+    esperar(a, "indent")
+    mientras ver(a).clase != "dedent":
+        si ver(a).clase == "nl":
+            avanzar(a)
+            continuar
+        campo = nodo("campo", avanzar(a).valor, t.linea)
+        esperar(a, ":")
+        campo.hijos.agregar(tipo(a))
+        esperar(a, "nl")
+        n.hijos.agregar(campo)
+    esperar(a, "dedent")
+    regresa n
+
+función definir_funcion(a: Analizador) -> Nodo:
+    t = esperar(a, "función")
+    n = nodo("funcion", avanzar(a).valor, t.linea)
+    esperar(a, "(")
+    mientras no mira(a, ")"):
+        parametro = nodo("parametro", avanzar(a).valor, t.linea)
+        esperar(a, ":")
+        parametro.hijos.agregar(tipo(a))
+        n.hijos.agregar(parametro)
+        si mira(a, ","):
+            avanzar(a)
+    esperar(a, ")")
+    si mira(a, "->"):
+        avanzar(a)
+        n.resto.agregar(tipo(a))
+    esperar(a, ":")
+    n.cuerpo = bloque(a)
+    regresa n
+
+función bloque(a: Analizador) -> Lista[Nodo]:
+    esperar(a, "nl")
+    esperar(a, "indent")
+    sentencias = Lista[Nodo]()
+    mientras ver(a).clase != "dedent":
+        si ver(a).clase == "nl":
+            avanzar(a)
+        sino:
+            sentencias.agregar(sentencia(a))
+    esperar(a, "dedent")
+    regresa sentencias
+
+función sentencia(a: Analizador) -> Nodo:
+    t = ver(a)
+    si mira(a, "si"):
+        regresa condicional(a)
+    si mira(a, "mientras"):
+        avanzar(a)
+        n = nodo("mientras", "", t.linea)
+        n.hijos.agregar(expresion(a))
+        esperar(a, ":")
+        n.cuerpo = bloque(a)
+        regresa n
+    si mira(a, "para"):
+        regresa ciclo_para(a)
+    si mira(a, "romper") o mira(a, "continuar"):
+        avanzar(a)
+        esperar(a, "nl")
+        regresa nodo(t.valor, "", t.linea)
+    si mira(a, "regresa"):
+        avanzar(a)
+        n = nodo("regresa", "", t.linea)
+        si ver(a).clase != "nl":
+            n.hijos.agregar(expresion(a))
+        esperar(a, "nl")
+        regresa n
+    e = expresion(a)
+    si ver(a).clase == "op" y ver(a).valor en ["=", "+=", "-=", "*=", "//=", "%="]:
+        n = nodo("asignar", avanzar(a).valor, t.linea)
+        n.hijos.agregar(e)
+        n.hijos.agregar(expresion(a))
+        esperar(a, "nl")
+        regresa n
+    esperar(a, "nl")
+    n = nodo("expresion", "", t.linea)
+    n.hijos.agregar(e)
+    regresa n
+
+función condicional(a: Analizador) -> Nodo:
+    t = esperar(a, "si")
+    n = nodo("si", "", t.linea)
+    rama = nodo("rama", "", t.linea)
+    rama.hijos.agregar(expresion(a))
+    esperar(a, ":")
+    rama.cuerpo = bloque(a)
+    n.resto.agregar(rama)
+    mientras mira(a, "sino"):
+        avanzar(a)
+        si mira(a, "si"):
+            avanzar(a)
+            otra = nodo("rama", "", t.linea)
+            otra.hijos.agregar(expresion(a))
+            esperar(a, ":")
+            otra.cuerpo = bloque(a)
+            n.resto.agregar(otra)
+        sino:
+            esperar(a, ":")
+            ultima = nodo("rama", "sino", t.linea)
+            ultima.cuerpo = bloque(a)
+            n.resto.agregar(ultima)
+            romper
+    regresa n
+
+función ciclo_para(a: Analizador) -> Nodo:
+    t = esperar(a, "para")
+    variable = avanzar(a).valor
+    esperar(a, "en")
+    n = nodo("para_en", variable, t.linea)
+    si mira(a, "rango"):
+        avanzar(a)
+        esperar(a, "(")
+        n = nodo("para_rango", variable, t.linea)
+        n.hijos.agregar(expresion(a))
+        si mira(a, ","):
+            avanzar(a)
+            n.hijos.agregar(expresion(a))
+        esperar(a, ")")
+    sino:
+        n.hijos.agregar(expresion(a))
+    esperar(a, ":")
+    n.cuerpo = bloque(a)
+    regresa n
+
+función binaria(operador: Texto, izquierda: Nodo, derecha: Nodo, linea: Entero) -> Nodo:
+    n = nodo("binaria", operador, linea)
+    n.hijos.agregar(izquierda)
+    n.hijos.agregar(derecha)
+    regresa n
+
+función expresion(a: Analizador) -> Nodo:
+    izquierda = conjuncion(a)
+    mientras mira(a, "o"):
+        t = avanzar(a)
+        izquierda = binaria("o", izquierda, conjuncion(a), t.linea)
+    regresa izquierda
+
+función conjuncion(a: Analizador) -> Nodo:
+    izquierda = negacion(a)
+    mientras mira(a, "y"):
+        t = avanzar(a)
+        izquierda = binaria("y", izquierda, negacion(a), t.linea)
+    regresa izquierda
+
+función negacion(a: Analizador) -> Nodo:
+    si mira(a, "no"):
+        t = avanzar(a)
+        n = nodo("unaria", "no", t.linea)
+        n.hijos.agregar(negacion(a))
+        regresa n
+    regresa comparacion(a)
+
+función comparacion(a: Analizador) -> Nodo:
+    izquierda = suma(a)
+    mientras (ver(a).clase == "op" y ver(a).valor en ["==", "!=", "<", "<=", ">", ">="]) o mira(a, "en"):
+        t = avanzar(a)
+        izquierda = binaria(t.valor, izquierda, suma(a), t.linea)
+    regresa izquierda
+
+función suma(a: Analizador) -> Nodo:
+    izquierda = termino(a)
+    mientras ver(a).clase == "op" y ver(a).valor en ["+", "-"]:
+        t = avanzar(a)
+        izquierda = binaria(t.valor, izquierda, termino(a), t.linea)
+    regresa izquierda
+
+función termino(a: Analizador) -> Nodo:
+    izquierda = unario(a)
+    mientras ver(a).clase == "op" y ver(a).valor en ["*", "/", "//", "%"]:
+        t = avanzar(a)
+        izquierda = binaria(t.valor, izquierda, unario(a), t.linea)
+    regresa izquierda
+
+función unario(a: Analizador) -> Nodo:
+    si mira(a, "-"):
+        t = avanzar(a)
+        n = nodo("unaria", "-", t.linea)
+        n.hijos.agregar(unario(a))
+        regresa n
+    regresa postfijo(a)
+
+función argumentos(a: Analizador, n: Nodo):
+    mientras no mira(a, ")"):
+        n.hijos.agregar(expresion(a))
+        si mira(a, ","):
+            avanzar(a)
+    esperar(a, ")")
+
+función postfijo(a: Analizador) -> Nodo:
+    e = primario(a)
+    mientras verdadero:
+        si mira(a, "("):
+            avanzar(a)
+            llamada = nodo("llamada", e.valor, e.linea)
+            argumentos(a, llamada)
+            e = llamada
+        sino si mira(a, "."):
+            avanzar(a)
+            nombre = avanzar(a).valor
+            si mira(a, "("):
+                avanzar(a)
+                metodo = nodo("metodo", nombre, e.linea)
+                metodo.hijos.agregar(e)
+                argumentos(a, metodo)
+                e = metodo
+            sino:
+                campo = nodo("campo", nombre, e.linea)
+                campo.hijos.agregar(e)
+                e = campo
+        sino si mira(a, "["):
+            avanzar(a)
+            indice = nodo("indice", "", e.linea)
+            indice.hijos.agregar(e)
+            indice.hijos.agregar(expresion(a))
+            esperar(a, "]")
+            e = indice
+        sino:
+            romper
+    regresa e
+
+función primario(a: Analizador) -> Nodo:
+    t = avanzar(a)
+    si t.clase == "entero" o t.clase == "decimal":
+        regresa nodo(t.clase, t.valor, t.linea)
+    si t.clase == "texto":
+        regresa texto_con_partes(t)
+    si t.clase == "nombre":
+        si t.valor == "verdadero":
+            regresa nodo("booleano", "true", t.linea)
+        si t.valor == "falso":
+            regresa nodo("booleano", "false", t.linea)
+        si (t.valor == "Lista" o t.valor == "Diccionario") y mira(a, "["):
+            vacia = nodo("vacia", t.valor, t.linea)
+            avanzar(a)
+            vacia.hijos.agregar(tipo(a))
+            mientras mira(a, ","):
+                avanzar(a)
+                vacia.hijos.agregar(tipo(a))
+            esperar(a, "]")
+            esperar(a, "(")
+            esperar(a, ")")
+            regresa vacia
+        regresa nodo("variable", t.valor, t.linea)
+    si t.valor == "(":
+        e = expresion(a)
+        esperar(a, ")")
+        regresa e
+    si t.valor == "[":
+        lista = nodo("lista", "", t.linea)
+        si mira(a, "]"):
+            avanzar(a)
+            regresa lista
+        primero = expresion(a)
+        si mira(a, "para"):
+            avanzar(a)
+            comprension = nodo("comprension", avanzar(a).valor, t.linea)
+            esperar(a, "en")
+            comprension.hijos.agregar(primero)
+            comprension.hijos.agregar(expresion(a))
+            si mira(a, "si"):
+                avanzar(a)
+                comprension.hijos.agregar(expresion(a))
+            esperar(a, "]")
+            regresa comprension
+        lista.hijos.agregar(primero)
+        mientras mira(a, ","):
+            avanzar(a)
+            si mira(a, "]"):
+                romper
+            lista.hijos.agregar(expresion(a))
+        esperar(a, "]")
+        regresa lista
+    si t.valor == "{{":
+        diccionario = nodo("diccionario", "", t.linea)
+        mientras no mira(a, "}}"):
+            diccionario.hijos.agregar(expresion(a))
+            esperar(a, ":")
+            diccionario.hijos.agregar(expresion(a))
+            si mira(a, ","):
+                avanzar(a)
+        esperar(a, "}}")
+        regresa diccionario
+    fallar("no entiendo '{t.valor}'", t.linea)
+    regresa nodo("error", "", t.linea)
+
+# Un texto con expresiones entre llaves: sus partes literales quedan tal como se escribieron
+# (los escapes de Culebra son los mismos de Rust) y cada expresión se analiza aparte.
+función texto_con_partes(t: Token) -> Nodo:
+    n = nodo("texto", "", t.linea)
+    letras = [c para c en t.valor]
+    literal = Lista[Texto]()
+    i = 0
+    mientras i < longitud(letras):
+        c = letras[i]
+        si c == "\\":
+            literal.agregar(c)
+            literal.agregar(letras[i + 1])
+            i += 2
+        sino si (c == "{{" o c == "}}") y i + 1 < longitud(letras) y letras[i + 1] == c:
+            literal.agregar(c)
+            i += 2
+        sino si c == "{{":
+            j = i + 1
+            mientras letras[j] != "}}":
+                j += 1
+            si longitud(literal) > 0:
+                n.hijos.agregar(nodo("literal", "".unir(literal), t.linea))
+                literal = Lista[Texto]()
+            adentro = Analizador(analizar_lexico(juntar(letras, i + 1, j)), 0)
+            n.hijos.agregar(expresion(adentro))
+            i = j + 1
+        sino:
+            literal.agregar(c)
+            i += 1
+    si longitud(literal) > 0 o longitud(n.hijos) == 0:
+        n.hijos.agregar(nodo("literal", "".unir(literal), t.linea))
+    regresa n
+
+# ---- Generación de Rust ----
+
+función linea(g: Generador, nivel: Entero, texto: Texto):
+    sangria = Lista[Texto]()
+    para k en rango(nivel):
+        sangria.agregar("    ")
+    g.lineas.agregar("".unir(sangria) + texto)
+
+función abrir(g: Generador):
+    g.ambitos.agregar(Lista[Texto]())
+
+función cerrar(g: Generador):
+    g.ambitos.sacar()
+
+función declarar(g: Generador, nombre: Texto):
+    g.ambitos[longitud(g.ambitos) - 1].agregar(nombre)
+
+función declarada(g: Generador, nombre: Texto) -> Booleano:
+    para ambito en g.ambitos:
+        si nombre en ambito:
+            regresa verdadero
+    regresa falso
+
+función nuevo_numero(g: Generador) -> Texto:
+    g.contador += 1
+    regresa texto(g.contador)
+
+función sin_acentos(nombre: Texto) -> Texto:
+    regresa nombre.reemplazar("á", "a").reemplazar("é", "e").reemplazar("í", "i").reemplazar("ó", "o").reemplazar("ú", "u")
+
+función tipo_rust(t: Nodo) -> Texto:
+    si t.valor == "Entero":
+        regresa "i64"
+    si t.valor == "Decimal":
+        regresa "f64"
+    si t.valor == "Texto":
+        regresa "Rc<str>"
+    si t.valor == "Booleano":
+        regresa "bool"
+    si t.valor == "Lista":
+        regresa "CulLista<" + tipo_rust(t.hijos[0]) + ">"
+    si t.valor == "Diccionario":
+        regresa "CulDicc<" + tipo_rust(t.hijos[0]) + ", " + tipo_rust(t.hijos[1]) + ">"
+    regresa "T_" + t.valor
+
+función lista_rust(g: Generador, nodos: Lista[Nodo], desde: Entero) -> Texto:
+    partes = Lista[Texto]()
+    para k en rango(desde, longitud(nodos)):
+        partes.agregar(expresion_rust(g, nodos[k]))
+    regresa ", ".unir(partes)
+
+función expresion_rust(g: Generador, e: Nodo) -> Texto:
+    c = e.clase
+    si c == "entero":
+        regresa e.valor + "_i64"
+    si c == "decimal":
+        regresa e.valor + "_f64"
+    si c == "booleano":
+        regresa e.valor
+    si c == "texto":
+        regresa texto_rust(g, e)
+    si c == "variable":
+        regresa "v_" + e.valor + ".clone()"
+    si c == "unaria":
+        si e.valor == "no":
+            regresa "(!" + expresion_rust(g, e.hijos[0]) + ")"
+        regresa "cul_negar(" + expresion_rust(g, e.hijos[0]) + ")"
+    si c == "binaria":
+        regresa binaria_rust(g, e)
+    si c == "llamada":
+        regresa llamada_rust(g, e)
+    si c == "metodo":
+        regresa metodo_rust(g, e)
+    si c == "campo":
+        regresa "cul_leer(&" + expresion_rust(g, e.hijos[0]) + ", |o| o.c_" + e.valor + ".clone())"
+    si c == "indice":
+        regresa "cul_indice(&" + expresion_rust(g, e.hijos[0]) + ", " + expresion_rust(g, e.hijos[1]) + ")"
+    si c == "lista":
+        regresa "cul_lista(vec![" + lista_rust(g, e.hijos, 0) + "])"
+    si c == "diccionario":
+        pares = Lista[Texto]()
+        k = 0
+        mientras k < longitud(e.hijos):
+            pares.agregar("(" + expresion_rust(g, e.hijos[k]) + ", " + expresion_rust(g, e.hijos[k + 1]) + ")")
+            k += 2
+        regresa "cul_dicc(vec![" + ", ".unir(pares) + "])"
+    si c == "vacia":
+        si e.valor == "Lista":
+            regresa "cul_lista::<" + tipo_rust(e.hijos[0]) + ">(Vec::new())"
+        regresa "cul_dicc::<" + tipo_rust(e.hijos[0]) + ", " + tipo_rust(e.hijos[1]) + ">(Vec::new())"
+    si c == "comprension":
+        regresa comprension_rust(g, e)
+    fallar("no sé generar '{c}'", e.linea)
+    regresa ""
+
+función binaria_rust(g: Generador, e: Nodo) -> Texto:
+    a = expresion_rust(g, e.hijos[0])
+    b = expresion_rust(g, e.hijos[1])
+    operador = e.valor
+    funciones = {"+": "cul_suma", "-": "cul_resta", "*": "cul_mult", "/": "cul_div", "//": "cul_divent", "%": "cul_mod"}
+    si operador en funciones:
+        regresa funciones[operador] + "(" + a + ", " + b + ")"
+    comparaciones = {"==": "cul_igual", "<": "cul_menor", "<=": "cul_menor_igual", ">": "cul_mayor", ">=": "cul_mayor_igual"}
+    si operador en comparaciones:
+        regresa comparaciones[operador] + "(&" + a + ", &" + b + ")"
+    si operador == "!=":
+        regresa "(!cul_igual(&" + a + ", &" + b + "))"
+    si operador == "y":
+        regresa "(" + a + " && " + b + ")"
+    si operador == "o":
+        regresa "(" + a + " || " + b + ")"
+    # `x en c`: Python evalúa x antes que c.
+    regresa "{{ let cul_x = " + a + "; cul_contiene(&" + b + ", &cul_x) }}"
+
+función llamada_rust(g: Generador, e: Nodo) -> Texto:
+    nombre = e.valor
+    si nombre == "imprimir":
+        partes = Lista[Texto]()
+        para argumento en e.hijos:
+            partes.agregar("cul_mostrar(&" + expresion_rust(g, argumento) + ")")
+        regresa "cul_imprimir(vec![" + ", ".unir(partes) + "])"
+    convertir = {"longitud": "cul_largo", "texto": "cul_texto_de", "entero": "cul_entero", "decimal": "cul_decimal"}
+    si nombre en convertir:
+        regresa convertir[nombre] + "(&" + expresion_rust(g, e.hijos[0]) + ")"
+    si nombre en g.campos:
+        campos = g.campos[nombre]
+        partes = Lista[Texto]()
+        para k en rango(longitud(campos)):
+            partes.agregar("c_" + campos[k] + ": " + expresion_rust(g, e.hijos[k]))
+        regresa "Rc::new(RefCell::new(S_" + nombre + " {{ " + ", ".unir(partes) + " }}))"
+    regresa "f_" + nombre + "(" + lista_rust(g, e.hijos, 0) + ")"
+
+función metodo_rust(g: Generador, e: Nodo) -> Texto:
+    objeto = e.hijos[0]
+    nombre = sin_acentos(e.valor)
+    si objeto.clase == "variable" y objeto.valor == "archivo" y no declarada(g, "archivo"):
+        regresa "cul_archivo_" + nombre + "(" + lista_rust(g, e.hijos, 1) + ")"
+    si objeto.clase == "variable" y objeto.valor == "sistema" y no declarada(g, "sistema"):
+        regresa "cul_argumentos()"
+    cantidad = longitud(e.hijos) - 1
+    regresa "(" + expresion_rust(g, objeto) + ")." + nombre + "_" + texto(cantidad) + "(" + lista_rust(g, e.hijos, 1) + ")"
+
+función texto_rust(g: Generador, e: Nodo) -> Texto:
+    si longitud(e.hijos) == 1 y e.hijos[0].clase == "literal":
+        regresa "cul_texto(\"" + e.hijos[0].valor + "\")"
+    partes = ["{{ let mut cul_t = String::new();"]
+    para parte en e.hijos:
+        si parte.clase == "literal":
+            partes.agregar(" cul_t.push_str(\"" + parte.valor + "\");")
+        sino:
+            partes.agregar(" cul_t.push_str(&cul_mostrar(&" + expresion_rust(g, parte) + "));")
+    partes.agregar(" Rc::<str>::from(cul_t) }}")
+    regresa "".unir(partes)
+
+función comprension_rust(g: Generador, e: Nodo) -> Texto:
+    n = nuevo_numero(g)
+    coleccion = expresion_rust(g, e.hijos[1])
+    abrir(g)
+    declarar(g, e.valor)
+    elemento = expresion_rust(g, e.hijos[0])
+    guardar = "cul_r" + n + ".push(" + elemento + ");"
+    si longitud(e.hijos) > 2:
+        guardar = "if " + expresion_rust(g, e.hijos[2]) + " {{ " + guardar + " }}"
+    cerrar(g)
+    lista = "cul_l" + n
+    i = "cul_i" + n
+    origen = "cul_c" + n
+    regresa "{{ let " + origen + " = " + coleccion + "; let " + lista + " = cul_recorrible(&" + origen + "); let mut cul_r" + n + " = Vec::new(); let mut " + i + ": i64 = 0; while cul_sigue(&" + origen + ", &" + lista + ", " + i + ") {{ let mut v_" + e.valor + " = cul_indice(&" + lista + ", " + i + "); " + i + " += 1; " + guardar + " }} cul_lista(cul_r" + n + ") }}"
+
+función operar(operador: Texto, a: Texto, b: Texto) -> Texto:
+    funciones = {"+=": "cul_suma", "-=": "cul_resta", "*=": "cul_mult", "//=": "cul_divent", "%=": "cul_mod"}
+    regresa funciones[operador] + "(" + a + ", " + b + ")"
+
+función bloque_rust(g: Generador, sentencias: Lista[Nodo], nivel: Entero):
+    abrir(g)
+    para s en sentencias:
+        sentencia_rust(g, s, nivel)
+    cerrar(g)
+
+función sentencia_rust(g: Generador, s: Nodo, nivel: Entero):
+    c = s.clase
+    si c == "expresion":
+        linea(g, nivel, expresion_rust(g, s.hijos[0]) + ";")
+    sino si c == "asignar":
+        asignacion_rust(g, s, nivel)
+    sino si c == "si":
+        para k en rango(longitud(s.resto)):
+            rama = s.resto[k]
+            si rama.valor == "sino":
+                linea(g, nivel, "}} else {{")
+            sino si k == 0:
+                linea(g, nivel, "if " + expresion_rust(g, rama.hijos[0]) + " {{")
+            sino:
+                linea(g, nivel, "}} else if " + expresion_rust(g, rama.hijos[0]) + " {{")
+            bloque_rust(g, rama.cuerpo, nivel + 1)
+        linea(g, nivel, "}}")
+    sino si c == "mientras":
+        linea(g, nivel, "while " + expresion_rust(g, s.hijos[0]) + " {{")
+        bloque_rust(g, s.cuerpo, nivel + 1)
+        linea(g, nivel, "}}")
+    sino si c == "para_rango":
+        inicio = "0_i64"
+        fin = expresion_rust(g, s.hijos[0])
+        si longitud(s.hijos) > 1:
+            inicio = fin
+            fin = expresion_rust(g, s.hijos[1])
+        linea(g, nivel, "for mut v_" + s.valor + " in (" + inicio + ")..(" + fin + ") {{")
+        abrir(g)
+        declarar(g, s.valor)
+        bloque_rust(g, s.cuerpo, nivel + 1)
+        cerrar(g)
+        linea(g, nivel, "}}")
+    sino si c == "para_en":
+        n = nuevo_numero(g)
+        lista = "cul_l" + n
+        i = "cul_i" + n
+        origen = "cul_c" + n
+        linea(g, nivel, "{{ let " + origen + " = " + expresion_rust(g, s.hijos[0]) + "; let " + lista + " = cul_recorrible(&" + origen + "); let mut " + i + ": i64 = 0; while cul_sigue(&" + origen + ", &" + lista + ", " + i + ") {{ let mut v_" + s.valor + " = cul_indice(&" + lista + ", " + i + "); " + i + " += 1;")
+        abrir(g)
+        declarar(g, s.valor)
+        bloque_rust(g, s.cuerpo, nivel + 1)
+        cerrar(g)
+        linea(g, nivel, "}} }}")
+    sino si c == "romper":
+        linea(g, nivel, "break;")
+    sino si c == "continuar":
+        linea(g, nivel, "continue;")
+    sino si c == "regresa":
+        si longitud(s.hijos) == 0:
+            linea(g, nivel, "return;")
+        sino:
+            linea(g, nivel, "return " + expresion_rust(g, s.hijos[0]) + ";")
+    sino:
+        fallar("no sé generar la sentencia '{c}'", s.linea)
+
+función asignacion_rust(g: Generador, s: Nodo, nivel: Entero):
+    destino = s.hijos[0]
+    operador = s.valor
+    valor = expresion_rust(g, s.hijos[1])
+    si destino.clase == "variable":
+        nombre = "v_" + destino.valor
+        si operador != "=":
+            linea(g, nivel, nombre + " = " + operar(operador, nombre + ".clone()", valor) + ";")
+        sino si declarada(g, destino.valor):
+            linea(g, nivel, nombre + " = " + valor + ";")
+        sino:
+            declarar(g, destino.valor)
+            linea(g, nivel, "let mut " + nombre + " = " + valor + ";")
+    sino si destino.clase == "indice":
+        objeto = expresion_rust(g, destino.hijos[0])
+        indice = expresion_rust(g, destino.hijos[1])
+        si operador == "=":
+            linea(g, nivel, "{{ let cul_v = " + valor + "; cul_poner(&" + objeto + ", " + indice + ", cul_v); }}")
+        sino:
+            nuevo = operar(operador, "cul_indice(&cul_o, cul_k.clone())", valor)
+            linea(g, nivel, "{{ let cul_o = " + objeto + "; let cul_k = " + indice + "; let cul_v = " + nuevo + "; cul_poner(&cul_o, cul_k, cul_v); }}")
+    sino si destino.clase == "campo":
+        objeto = expresion_rust(g, destino.hijos[0])
+        campo = "c_" + destino.valor
+        si operador == "=":
+            linea(g, nivel, "{{ let cul_v = " + valor + "; (" + objeto + ").borrow_mut()." + campo + " = cul_v; }}")
+        sino:
+            nuevo = operar(operador, "cul_leer(&cul_o, |o| o." + campo + ".clone())", valor)
+            linea(g, nivel, "{{ let cul_o = " + objeto + "; let cul_v = " + nuevo + "; cul_o.borrow_mut()." + campo + " = cul_v; }}")
+    sino:
+        fallar("no se puede asignar a esto", s.linea)
+
+función estructura_rust(g: Generador, e: Nodo):
+    nombre = e.valor
+    linea(g, 0, "struct S_" + nombre + " {{")
+    para campo en e.hijos:
+        linea(g, 1, "c_" + campo.valor + ": " + tipo_rust(campo.hijos[0]) + ",")
+    linea(g, 0, "}}")
+    linea(g, 0, "type T_" + nombre + " = Rc<RefCell<S_" + nombre + ">>;")
+    linea(g, 0, "impl CulMostrar for T_" + nombre + " {{")
+    linea(g, 1, "fn mostrar(&self) -> String {{")
+    linea(g, 2, "let mut cul_t = String::from(\"" + nombre + "(\");")
+    para k en rango(longitud(e.hijos)):
+        campo = e.hijos[k].valor
+        si k > 0:
+            linea(g, 2, "cul_t.push_str(\", \");")
+        linea(g, 2, "cul_t.push_str(\"" + campo + "=\");")
+        linea(g, 2, "cul_t.push_str(&cul_leer(self, |o| o.c_" + campo + ".repr()));")
+    linea(g, 2, "cul_t.push(')');")
+    linea(g, 2, "cul_t")
+    linea(g, 1, "}}")
+    linea(g, 0, "}}")
+    linea(g, 0, "")
+
+función funcion_rust(g: Generador, f: Nodo):
+    parametros = Lista[Texto]()
+    g.ambitos = Lista[Lista[Texto]]()
+    abrir(g)
+    para parametro en f.hijos:
+        parametros.agregar("mut v_" + parametro.valor + ": " + tipo_rust(parametro.hijos[0]))
+        declarar(g, parametro.valor)
+    retorno = ""
+    si longitud(f.resto) > 0:
+        retorno = " -> " + tipo_rust(f.resto[0])
+    linea(g, 0, "fn f_" + f.valor + "(" + ", ".unir(parametros) + ")" + retorno + " {{")
+    bloque_rust(g, f.cuerpo, 1)
+    si longitud(f.resto) > 0:
+        linea(g, 1, "unreachable!()")
+    linea(g, 0, "}}")
+    linea(g, 0, "")
+
+función generar(programa: Nodo, apoyo: Texto) -> Texto:
+    g = Generador(Lista[Texto](), Lista[Lista[Texto]](), 0, Diccionario[Texto, Lista[Texto]]())
+    para definicion en programa.hijos:
+        si definicion.clase == "estructura":
+            nombres = Lista[Texto]()
+            para campo en definicion.hijos:
+                nombres.agregar(campo.valor)
+            g.campos[definicion.valor] = nombres
+    para definicion en programa.hijos:
+        si definicion.clase == "estructura":
+            estructura_rust(g, definicion)
+        sino si definicion.clase == "funcion":
+            funcion_rust(g, definicion)
+    linea(g, 0, "fn main() {{")
+    linea(g, 1, "cul_principal(f_principal);")
+    linea(g, 0, "}}")
+    regresa apoyo + "\n" + "\n".unir(g.lineas)
+
+función principal():
+    argumentos = sistema.argumentos()
+    si longitud(argumentos) < 2:
+        imprimir("uso: culebra programa.clb apoyo.rs > programa.rs")
+        regresa
+    fuente = archivo.leer(argumentos[0])
+    apoyo = archivo.leer(argumentos[1])
+    programa = analizar_programa(analizar_lexico(fuente))
+    imprimir(generar(programa, apoyo))

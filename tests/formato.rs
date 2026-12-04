@@ -12,6 +12,7 @@ fn los_programas_del_repositorio_estan_formateados() {
         "tests/programas",
         "tests/crates",
         "tests/modulos",
+        "autocompilador",
     ] {
         for entrada in fs::read_dir(carpeta).unwrap() {
             let ruta = entrada.unwrap().path();

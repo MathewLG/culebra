@@ -53,6 +53,7 @@ Culebra traduce tu programa a Rust y deja que el compilador de Rust lo convierta
 - **Comprensiones de lista:** `[n * n para n en rango(10) si n % 2 == 0]`.
 - **Ordenar con clave:** `palabras.ordenar(por = p => longitud(p), descendente = verdadero)`, estable como en Python. También `lista.tomar(n)`.
 - **Archivos:** `usar es::archivo` y luego `archivo.líneas(ruta)` o `archivo.leer(ruta)`.
+- **Argumentos del programa:** `usar es::sistema` y luego `sistema.argumentos()`, una `Lista[Texto]`.
 - **Crates de Rust:** `usar rust::strsim "0.11"`, con las firmas de las funciones que usas debajo; se llaman como `strsim.levenshtein(a, b)`.
 - **Paralelismo automático:** un `para i en rango(...)` cuyas vueltas son independientes se reparte entre los núcleos sin que el programa diga nada. `para ... en secuencia:` lo impide.
 - **Errores al ejecutar en español:** división entre cero y desbordes de `Entero` detienen el programa con un mensaje claro, en lugar de dar un resultado equivocado.
@@ -159,6 +160,23 @@ línea 29 (principal): va en secuencia porque la última sentencia no guarda el 
 ```
 
 El reparto usa los hilos de la biblioteca estándar de Rust, sin dependencias. `CULEBRA_HILOS` fija cuántos hilos usa un programa compilado.
+
+## Culebra escrita en Culebra
+
+[`autocompilador/culebra.clb`](autocompilador/culebra.clb) es un compilador de Culebra escrito en Culebra: unas 900 líneas con su análisis léxico, su análisis sintáctico y su generador de Rust. Compila el subconjunto del lenguaje con el que está escrito él mismo: funciones, estructuras, listas, diccionarios, textos con expresiones, `si`, `mientras`, `para` y los métodos más comunes.
+
+Se compila a sí mismo en tres pasos:
+
+```
+culebra compilar autocompilador/culebra.clb -o etapa0     # el compilador principal
+./etapa0 autocompilador/culebra.clb autocompilador/apoyo.rs > etapa1.rs
+rustc --edition 2021 etapa1.rs -o etapa1
+./etapa1 autocompilador/culebra.clb autocompilador/apoyo.rs > etapa2.rs   # idéntico a etapa1.rs
+```
+
+`etapa2.rs` sale idéntico a `etapa1.rs`: el compilador escrito en Culebra, compilado por sí mismo, se reproduce byte por byte. Además, la etapa 1 compila 27 de los programas de prueba, y cada uno da la misma salida y los mismos errores que con el compilador principal.
+
+El autocompilador no revisa tipos ni da los errores en español del compilador principal: confía en que el programa ya pasó por él. En lugar de deducir los tipos, genera llamadas a rasgos genéricos de [`autocompilador/apoyo.rs`](autocompilador/apoyo.rs) y deja que Rust los deduzca. Tampoco hace el análisis de propiedad: copia cada valor compartido.
 
 ## Errores en español
 

@@ -802,6 +802,7 @@ impl Traductor {
                 unreachable!("traducir_a_python rechaza antes los programas con crates")
             }
             FormaExpresion::Nada => "None".to_string(),
+            FormaExpresion::Argumentos => "sys.argv[1:]".to_string(),
             FormaExpresion::Algo(valor) => format!("_Algo({})", self.expresion(valor)),
             FormaExpresion::Ok(valor) => format!("_Ok({})", self.expresion(valor)),
             FormaExpresion::Error(valor) => format!("_Error({})", self.expresion(valor)),
