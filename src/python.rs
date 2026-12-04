@@ -1003,6 +1003,39 @@ impl Traductor {
             FormaExpresion::ElementoTupla { tupla, indice } => {
                 format!("{}[{indice}]", self.expresion(tupla))
             }
+            FormaExpresion::FuncionNombrada { nombre, .. } => self.global(nombre),
+            FormaExpresion::Anonima {
+                parametros,
+                capturas,
+                cuerpo,
+            } => {
+                let nombres: Vec<String> = parametros.iter().map(|(n, _)| variable(n)).collect();
+                let funcion = format!(
+                    "(lambda {}: {})",
+                    nombres.join(", "),
+                    self.expresion(cuerpo)
+                );
+                if capturas.is_empty() {
+                    funcion
+                } else {
+                    // Las capturas se copian al crear la función, como en Rust.
+                    let locales: Vec<String> = capturas.iter().map(|(n, _)| variable(n)).collect();
+                    let valores: Vec<String> =
+                        capturas.iter().map(|(_, v)| self.expresion(v)).collect();
+                    format!(
+                        "(lambda {}: {funcion})({})",
+                        locales.join(", "),
+                        valores.join(", ")
+                    )
+                }
+            }
+            FormaExpresion::LlamarValor {
+                funcion,
+                argumentos,
+            } => {
+                let valores: Vec<String> = argumentos.iter().map(|a| self.expresion(a)).collect();
+                format!("{}({})", self.expresion(funcion), valores.join(", "))
+            }
             FormaExpresion::Llamada {
                 nombre,
                 argumentos,

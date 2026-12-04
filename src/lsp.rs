@@ -290,6 +290,8 @@ const TIPOS: &[&str] = &[
     "Diccionario",
     "Opción",
     "Resultado",
+    "Tupla",
+    "Función",
 ];
 
 /// Lee mensajes de `entrada` y escribe las respuestas en `salida` hasta que el editor pide

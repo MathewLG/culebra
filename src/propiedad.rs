@@ -99,6 +99,10 @@ fn marcar_referencias(
             nombre,
             referencias,
             ..
+        }
+        | FormaExpresion::FuncionNombrada {
+            nombre,
+            referencias,
         } = &mut expresion.forma
             && let Some(marcas) = prestados.get(nombre)
         {
@@ -282,6 +286,14 @@ fn visitar_expresion(expresion: &mut Expresion, f: &mut impl FnMut(&mut Expresio
                     }
                 }
             }
+        }
+        FormaExpresion::Anonima {
+            capturas, cuerpo, ..
+        } => {
+            for (_, valor) in capturas {
+                visitar_expresion(valor, f);
+            }
+            visitar_expresion(cuerpo, f);
         }
         FormaExpresion::Ordenar {
             lista,
@@ -900,6 +912,17 @@ fn hijos(expresion: &mut Expresion) -> Vec<&mut Expresion> {
         FormaExpresion::Indice { objeto, indice } => vec![objeto, indice],
         FormaExpresion::Tupla(elementos) => elementos.iter_mut().collect(),
         FormaExpresion::ElementoTupla { tupla, .. } => vec![tupla],
+        FormaExpresion::FuncionNombrada { .. } => vec![],
+        // El cuerpo corre después, con sus propias copias: solo cuentan las capturas.
+        FormaExpresion::Anonima { capturas, .. } => {
+            capturas.iter_mut().map(|(_, valor)| valor).collect()
+        }
+        FormaExpresion::LlamarValor {
+            funcion,
+            argumentos,
+        } => std::iter::once(&mut **funcion)
+            .chain(argumentos.iter_mut())
+            .collect(),
         FormaExpresion::Binaria {
             izquierda, derecha, ..
         } => vec![izquierda, derecha],
@@ -1105,6 +1128,16 @@ pub(crate) fn hijos_ref(expresion: &Expresion) -> Vec<&Expresion> {
         FormaExpresion::Indice { objeto, indice } => vec![objeto, indice],
         FormaExpresion::Tupla(elementos) => elementos.iter().collect(),
         FormaExpresion::ElementoTupla { tupla, .. } => vec![tupla],
+        FormaExpresion::FuncionNombrada { .. } => vec![],
+        FormaExpresion::Anonima { capturas, .. } => {
+            capturas.iter().map(|(_, valor)| valor).collect()
+        }
+        FormaExpresion::LlamarValor {
+            funcion,
+            argumentos,
+        } => std::iter::once(&**funcion)
+            .chain(argumentos.iter())
+            .collect(),
         FormaExpresion::Binaria {
             izquierda, derecha, ..
         } => vec![izquierda, derecha],

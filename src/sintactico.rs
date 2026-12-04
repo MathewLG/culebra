@@ -767,12 +767,51 @@ impl Analizador<'_> {
             self.avanzar();
             let cuerpo = self.expresion()?;
             return Ok(Expresion::Funcion {
-                parametro,
+                parametros: vec![parametro],
+                cuerpo: Box::new(cuerpo),
+                posicion,
+            });
+        }
+        if let Some(parametros) = self.parametros_de_anonima() {
+            let posicion = self.ver().posicion;
+            // `(`, los nombres con sus comas, `)` y `=>`.
+            let saltar = 3 + parametros.len() + parametros.len().saturating_sub(1);
+            for _ in 0..saltar {
+                self.avanzar();
+            }
+            let cuerpo = self.expresion()?;
+            return Ok(Expresion::Funcion {
+                parametros,
                 cuerpo: Box::new(cuerpo),
                 posicion,
             });
         }
         self.o()
+    }
+
+    /// Si lo que sigue es `(a, b) =>` o `() =>`, los nombres de los parámetros.
+    fn parametros_de_anonima(&self) -> Option<Vec<String>> {
+        let token = |k: usize| self.tokens.get(self.actual + k).map(|t| &t.tipo);
+        if token(0) != Some(&Tipo::ParenIzq) {
+            return None;
+        }
+        let mut nombres = Vec::new();
+        let mut k = 1;
+        if token(k) != Some(&Tipo::ParenDer) {
+            loop {
+                let Some(Tipo::Identificador(nombre)) = token(k) else {
+                    return None;
+                };
+                nombres.push(nombre.clone());
+                k += 1;
+                match token(k) {
+                    Some(Tipo::Coma) => k += 1,
+                    Some(Tipo::ParenDer) => break,
+                    _ => return None,
+                }
+            }
+        }
+        (token(k + 1) == Some(&Tipo::FlechaDoble)).then_some(nombres)
     }
 
     fn o(&mut self) -> Result<Expresion, Error> {

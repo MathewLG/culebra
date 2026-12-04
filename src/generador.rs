@@ -2630,6 +2630,10 @@ fn tipo_rust(tipo: &Tipo) -> String {
             let tipos: Vec<String> = elementos.iter().map(tipo_rust).collect();
             format!("({},)", tipos.join(", "))
         }
+        Tipo::Funcion(parametros, retorno) => {
+            let tipos: Vec<String> = parametros.iter().map(tipo_rust).collect();
+            format!("Rc<dyn Fn({}) -> {}>", tipos.join(", "), tipo_rust(retorno))
+        }
     }
 }
 
@@ -2711,6 +2715,78 @@ fn expresion_rust(expresion: &Expresion) -> String {
         FormaExpresion::Tupla(elementos) => {
             let partes: Vec<String> = elementos.iter().map(expresion_rust).collect();
             format!("({},)", partes.join(", "))
+        }
+        FormaExpresion::FuncionNombrada {
+            nombre,
+            referencias,
+        } => {
+            let Tipo::Funcion(parametros, _) = &expresion.tipo else {
+                unreachable!("una función nombrada es una Función");
+            };
+            let declarados: Vec<String> = parametros
+                .iter()
+                .enumerate()
+                .map(|(i, tipo)| format!("culebra_p{i}: {}", tipo_rust(tipo)))
+                .collect();
+            let argumentos: Vec<String> = referencias
+                .iter()
+                .enumerate()
+                .map(|(i, &prestado)| {
+                    if prestado {
+                        format!("&culebra_p{i}")
+                    } else {
+                        format!("culebra_p{i}")
+                    }
+                })
+                .collect();
+            format!(
+                "{{ let culebra_f: {} = Rc::new(|{}| cul_{nombre}({})); culebra_f }}",
+                tipo_rust(&expresion.tipo),
+                declarados.join(", "),
+                argumentos.join(", ")
+            )
+        }
+        FormaExpresion::Anonima {
+            parametros,
+            capturas,
+            cuerpo,
+        } => {
+            let mut texto = String::from("{ ");
+            for (nombre, valor) in capturas {
+                let valor = match &valor.forma {
+                    FormaExpresion::Prestado(original) if !valor.tipo.es_copia() => {
+                        format!("{}.clone()", variable(original))
+                    }
+                    _ => expresion_rust(valor),
+                };
+                let _ = write!(texto, "let {} = {valor}; ", variable(nombre));
+            }
+            let declarados: Vec<String> = parametros
+                .iter()
+                .map(|(nombre, tipo)| format!("{}: {}", variable(nombre), tipo_rust(tipo)))
+                .collect();
+            let _ = write!(
+                texto,
+                "let culebra_f: {} = Rc::new(move |{}| {{ {} }}); culebra_f }}",
+                tipo_rust(&expresion.tipo),
+                declarados.join(", "),
+                expresion_rust(cuerpo)
+            );
+            texto
+        }
+        FormaExpresion::LlamarValor {
+            funcion,
+            argumentos,
+        } => {
+            let funcion = match &funcion.forma {
+                FormaExpresion::Variable(nombre) | FormaExpresion::Mover(nombre) => {
+                    variable(nombre)
+                }
+                FormaExpresion::Prestado(nombre) => format!("(*{})", variable(nombre)),
+                _ => format!("({})", expresion_rust(funcion)),
+            };
+            let argumentos: Vec<String> = argumentos.iter().map(expresion_rust).collect();
+            format!("{funcion}({})", argumentos.join(", "))
         }
         FormaExpresion::ElementoTupla { tupla, indice } => {
             // Se lee el elemento sin copiar toda la tupla.

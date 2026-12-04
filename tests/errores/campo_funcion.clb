@@ -1,0 +1,5 @@
+estructura Boton:
+    al_pulsar: Función[Nada]
+
+función principal():
+    imprimir(1)

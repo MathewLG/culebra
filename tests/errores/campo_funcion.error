@@ -1,0 +1,6 @@
+error: el campo 'al_pulsar' no puede ser una Función todavía
+ --> tests/errores/campo_funcion.clb:2:16
+  |
+2 |     al_pulsar: Función[Nada]
+  |                ^
+  = ayuda: pasa la función como parámetro a quien la necesite

@@ -53,6 +53,14 @@ Culebra traduce tu programa a Rust y deja que el compilador de Rust lo convierta
           yo.saldo += monto
   ```
 - **Tuplas:** `par = (3, "tres")`, `par[0]`, el tipo `Tupla[Entero, Texto]`, `regresa cociente, residuo` y `c, r = dividir(17, 5)`. `a, b = b, a` intercambia. Una lista de tuplas se recorre con `para n, letra en pares:`, se ordena y sirve como clave de un diccionario (`{(0, 0): "X"}`). El índice va escrito en el programa, porque cada elemento puede tener otro tipo.
+- **Funciones como valores:** una función se pasa por su nombre (`aplicar(doble, 5)`), se guarda en una variable o en una lista y se regresa. El tipo es `Función[Entero, Entero]` (los parámetros y al final lo que regresa; `Nada` si no regresa nada). Las anónimas se escriben `x => x * 2`, `(a, b) => a + b` o `() => 0` donde se espera una Función:
+
+  ```
+  función sumador(n: Entero) -> Función[Entero, Entero]:
+      regresa x => x + n
+  ```
+
+  Una anónima copia al crearse las variables de afuera que usa, así que solo puede usar las que no cambian: parámetros que no se reasignan y variables asignadas una sola vez fuera de ciclos y condiciones. Con esa regla da lo mismo que en Python. Una función no se puede imprimir ni comparar, ni ser campo de una estructura.
 - **Constantes:** `LIMITE = 100` fuera de las funciones, en mayúsculas. Su valor se calcula con números, textos, Booleanos y otras constantes; no se puede reasignar. De un módulo se leen como `config.LIMITE`.
 - **Métodos de Texto:** `minúsculas`, `mayúsculas`, `recortar`, `separar`, `reemplazar`, `empieza_con`, `termina_con`, `buscar`, `contar` y `unir`. También `texto[0]` y `para letra en texto:`.
 - **Argumentos con nombre** en funciones y estructuras: `area(alto = 2, ancho = 3)`.
