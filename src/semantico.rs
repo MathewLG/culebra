@@ -76,19 +76,26 @@ fn revisar_con(programa: &ast::Programa, exige_principal: bool) -> Result<ir::Pr
             }
             ruta => {
                 let ruta = ruta.join("::");
-                if ruta != "es::archivo" {
-                    return Err(Error::nuevo(format!("no existe el módulo {ruta}"), uso.posicion)
+                let modulo = match ruta.as_str() {
+                    "es::archivo" => "archivo",
+                    "es::sistema" => "sistema",
+                    _ => {
+                        return Err(Error::nuevo(
+                            format!("no existe el módulo {ruta}"),
+                            uso.posicion,
+                        )
                         .con_ayuda(
-                            "los módulos son es::archivo y los crates de Rust, como usar rust::strsim",
+                            "los módulos son es::archivo, es::sistema y los crates de Rust, como usar rust::strsim",
                         ));
-                }
+                    }
+                };
                 if !uso.funciones.is_empty() || uso.version.is_some() {
                     return Err(Error::nuevo(
-                        "es::archivo no lleva versión ni firmas",
+                        format!("{ruta} no lleva versión ni firmas"),
                         uso.posicion,
                     ));
                 }
-                modulos.insert("archivo".to_string());
+                modulos.insert(modulo.to_string());
             }
         }
     }
@@ -1975,6 +1982,23 @@ impl Revisor<'_> {
                     funcion: nombre.to_string(),
                     argumentos: valores.into_iter().map(|(_, valor)| valor).collect(),
                 },
+            });
+        }
+        if let ast::Expresion::Variable { nombre: modulo, .. } = objeto
+            && modulo == "sistema"
+            && self.modulos.contains(modulo)
+            && self.buscar(modulo).is_none()
+        {
+            if nombre != "argumentos" || !argumentos.is_empty() {
+                return Err(Error::nuevo(
+                    format!("el módulo sistema no tiene la función '{nombre}' con esos argumentos"),
+                    posicion,
+                )
+                .con_ayuda("su única función es argumentos(), sin argumentos"));
+            }
+            return Ok(ir::Expresion {
+                tipo: Tipo::Lista(Box::new(Tipo::Texto)),
+                forma: FormaExpresion::Argumentos,
             });
         }
         if let ast::Expresion::Variable {

@@ -1,0 +1,5 @@
+usar es::sistema
+
+función principal():
+    argumentos = sistema.argumentos()
+    imprimir(argumentos, longitud(argumentos))

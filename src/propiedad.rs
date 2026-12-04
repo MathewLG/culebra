@@ -849,6 +849,7 @@ fn hijos(expresion: &mut Expresion) -> Vec<&mut Expresion> {
         | FormaExpresion::Mover(_)
         | FormaExpresion::Prestado(_)
         | FormaExpresion::Actual
+        | FormaExpresion::Argumentos
         | FormaExpresion::Nada => vec![],
         FormaExpresion::Texto(partes) => partes
             .iter_mut()
@@ -1059,6 +1060,7 @@ pub(crate) fn hijos_ref(expresion: &Expresion) -> Vec<&Expresion> {
         | FormaExpresion::Mover(_)
         | FormaExpresion::Prestado(_)
         | FormaExpresion::Actual
+        | FormaExpresion::Argumentos
         | FormaExpresion::Nada
         | FormaExpresion::Comprension { .. }
         | FormaExpresion::Ordenar { .. } => vec![],

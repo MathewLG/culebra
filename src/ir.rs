@@ -248,6 +248,8 @@ pub enum FormaExpresion {
         funcion: String,
         argumentos: Vec<Expresion>,
     },
+    /// `sistema.argumentos()`: los argumentos con que se llamó al programa.
+    Argumentos,
     /// Una función del módulo `archivo`, por su nombre sin acentos.
     Archivo {
         funcion: String,
