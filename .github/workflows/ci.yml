@@ -21,6 +21,8 @@ jobs:
       CULEBRA_EXIGIR_PYTHON: "1"
       # Los programas de tests/crates también se compilan con cargo y los crates de verdad.
       CULEBRA_CRATES_RED: "1"
+      # Los módulos de tests/modulos se compilan con PyO3 y se importan desde Python.
+      CULEBRA_MODULOS_PYTHON: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

@@ -8,6 +8,7 @@ Culebra: un lenguaje de programación en español que compila a Rust.
 Uso:
   culebra correr <archivo.clb>                 compila y ejecuta el programa
   culebra compilar <archivo.clb> [-o <salida>]   crea un ejecutable
+  culebra compilar --para python <archivo.clb>   crea un módulo que se importa desde Python
   culebra ver-rust <archivo.clb>               muestra el código Rust generado
   culebra traducir --a python <archivo.clb>    traduce el programa a Python
   culebra estadisticas <archivo.clb>           cuántos valores se mueven y cuántos se cuentan
@@ -29,6 +30,15 @@ fn main() -> ExitCode {
         ["compilar", archivo, "-o", salida] => {
             compilar(archivo, Some(Path::new(salida))).map(|_| ExitCode::SUCCESS)
         }
+        ["compilar", "--para", "python", archivo] => {
+            compilar_para_python(archivo, None).map(|_| ExitCode::SUCCESS)
+        }
+        ["compilar", "--para", "python", archivo, "-o", salida] => {
+            compilar_para_python(archivo, Some(Path::new(salida))).map(|_| ExitCode::SUCCESS)
+        }
+        ["compilar", "--para", otro, ..] => Err(format!(
+            "no sé compilar para {otro}; por ahora solo: culebra compilar --para python <archivo.clb>"
+        )),
         ["ver-rust", archivo] => traducir(archivo).map(|rust| {
             print!("{rust}");
             ExitCode::SUCCESS
@@ -152,7 +162,7 @@ fn compilar(archivo: &str, salida: Option<&Path>) -> Result<PathBuf, String> {
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from(format!("{nombre}{}", env::consts::EXE_SUFFIX)));
     if !compilado.crates.is_empty() {
-        return compilar_con_cargo(&compilado, &nombre, salida);
+        return compilar_con_cargo(&compilado, &Destino::Ejecutable(nombre), salida);
     }
     let rust = compilado.rust;
 
@@ -194,20 +204,91 @@ fn compilar(archivo: &str, salida: Option<&Path>) -> Result<PathBuf, String> {
     Ok(salida)
 }
 
-/// Un programa que usa crates se construye como un proyecto de cargo, que descarga los
-/// crates. La carpeta se conserva entre compilaciones para no volver a compilar los crates.
+/// Un módulo para Python: `modulo.so` (`modulo.pyd` en Windows), que Python importa con
+/// `import modulo`.
+fn compilar_para_python(archivo: &str, salida: Option<&Path>) -> Result<PathBuf, String> {
+    let modulo = Path::new(archivo)
+        .file_stem()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let valido = modulo
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && modulo
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !valido {
+        return Err(format!(
+            "error: '{modulo}' no sirve como nombre de módulo de Python.\n\
+             El archivo se importa por su nombre, así que usa solo letras sin acento, números y _ \
+             (por ejemplo, rapido.clb)"
+        ));
+    }
+    let fuente =
+        fs::read_to_string(archivo).map_err(|e| format!("error: no pude leer {archivo}: {e}"))?;
+    let fuente = culebra::normalizar(&fuente);
+    let nombre_archivo = Path::new(archivo)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let (compilado, avisos) = culebra::compilar_para_python(&fuente, &nombre_archivo, &modulo)
+        .map_err(|error| error.mostrar(&fuente, archivo))?;
+    for aviso in avisos {
+        eprintln!("aviso: {aviso}");
+    }
+    let extension = if cfg!(windows) { "pyd" } else { "so" };
+    let salida = salida
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from(format!("{modulo}.{extension}")));
+    let salida = compilar_con_cargo(&compilado, &Destino::ModuloPython(modulo), salida)?;
+    eprintln!(
+        "listo: {} (en Python: import {})",
+        salida.display(),
+        Path::new(&salida)
+            .file_stem()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    );
+    Ok(salida)
+}
+
+enum Destino {
+    Ejecutable(String),
+    ModuloPython(String),
+}
+
+/// Un programa que usa crates, o un módulo para Python, se construye como un proyecto de
+/// cargo, que descarga los crates. La carpeta se conserva entre compilaciones para no volver
+/// a compilar las dependencias.
 fn compilar_con_cargo(
     compilado: &culebra::Compilado,
-    nombre: &str,
+    destino: &Destino,
     salida: PathBuf,
 ) -> Result<PathBuf, String> {
-    let carpeta = env::temp_dir().join(format!("culebra-cargo-{nombre}"));
+    let (carpeta, paquete) = match destino {
+        Destino::Ejecutable(nombre) => (
+            env::temp_dir().join(format!("culebra-cargo-{nombre}")),
+            "programa_culebra".to_string(),
+        ),
+        Destino::ModuloPython(modulo) => (
+            env::temp_dir().join(format!("culebra-python-{modulo}")),
+            modulo.clone(),
+        ),
+    };
     let fuentes = carpeta.join("src");
     fs::create_dir_all(&fuentes)
         .map_err(|e| format!("error: no pude crear {}: {e}", fuentes.display()))?;
-    let mut manifiesto = String::from(
-        "[package]\nname = \"programa_culebra\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
-    );
+    let mut manifiesto =
+        format!("[package]\nname = \"{paquete}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n");
+    if let Destino::ModuloPython(modulo) = destino {
+        manifiesto.push_str(&format!(
+            "[lib]\nname = \"{modulo}\"\ncrate-type = [\"cdylib\"]\n\n[dependencies]\n\
+             pyo3 = {{ version = \"0.22\", features = [\"extension-module\", \"abi3-py38\"] }}\n"
+        ));
+    } else {
+        manifiesto.push_str("[dependencies]\n");
+    }
     for usado in &compilado.crates {
         manifiesto.push_str(&format!("{} = \"{}\"\n", usado.nombre, usado.version));
     }
@@ -220,18 +301,38 @@ fn compilar_con_cargo(
         Ok::<(), String>(())
     };
     escribir(carpeta.join("Cargo.toml"), &manifiesto)?;
-    escribir(fuentes.join("main.rs"), &compilado.rust)?;
+    let principal = match destino {
+        Destino::Ejecutable(_) => "main.rs",
+        Destino::ModuloPython(_) => {
+            // En macOS, los símbolos de Python los resuelve el intérprete al importar.
+            fs::create_dir_all(carpeta.join(".cargo"))
+                .map_err(|e| format!("error: no pude crear {}: {e}", carpeta.display()))?;
+            escribir(
+                carpeta.join(".cargo").join("config.toml"),
+                "[target.x86_64-apple-darwin]\nrustflags = [\"-C\", \"link-arg=-undefined\", \"-C\", \"link-arg=dynamic_lookup\"]\n\n\
+                 [target.aarch64-apple-darwin]\nrustflags = [\"-C\", \"link-arg=-undefined\", \"-C\", \"link-arg=dynamic_lookup\"]\n",
+            )?;
+            "lib.rs"
+        }
+    };
+    escribir(fuentes.join(principal), &compilado.rust)?;
 
     let resultado = Command::new("cargo")
         .args(["build", "--release", "--quiet"])
         .current_dir(&carpeta)
+        // Con la ABI estable, el módulo sirve también en versiones de Python más nuevas que
+        // las que PyO3 conoce.
+        .env("PYO3_USE_ABI3_FORWARD_COMPATIBILITY", "1")
         .output()
         .map_err(|_| {
             "error: no encontré cargo.\nUn programa que usa crates de Rust necesita cargo: https://rustup.rs".to_string()
         })?;
     if !resultado.status.success() {
         let detalle = String::from_utf8_lossy(&resultado.stderr);
-        let nombres: Vec<&str> = compilado.crates.iter().map(|c| c.nombre.as_str()).collect();
+        let mut nombres: Vec<&str> = compilado.crates.iter().map(|c| c.nombre.as_str()).collect();
+        if matches!(destino, Destino::ModuloPython(_)) {
+            nombres.insert(0, "pyo3");
+        }
         let explicacion = if detalle.contains("error[E") {
             "el código no compiló junto con los crates. Revisa que las firmas debajo de cada \
              usar rust:: coincidan con las funciones del crate: el nombre, cuántos parámetros \
@@ -246,10 +347,14 @@ fn compilar_con_cargo(
         };
         return Err(format!("error: {explicacion}.\n\n{detalle}"));
     }
-    let construido = carpeta
-        .join("target")
-        .join("release")
-        .join(format!("programa_culebra{}", env::consts::EXE_SUFFIX));
+    let construido = carpeta.join("target").join("release").join(match destino {
+        Destino::Ejecutable(_) => format!("programa_culebra{}", env::consts::EXE_SUFFIX),
+        Destino::ModuloPython(modulo) => format!(
+            "{}{modulo}{}",
+            env::consts::DLL_PREFIX,
+            env::consts::DLL_SUFFIX
+        ),
+    });
     fs::copy(&construido, &salida).map_err(|e| {
         format!(
             "error: no pude copiar el ejecutable a {}: {e}",

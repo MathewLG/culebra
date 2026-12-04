@@ -44,6 +44,15 @@ impl Definiciones {
 }
 
 pub fn revisar(programa: &ast::Programa) -> Result<ir::Programa, Error> {
+    revisar_con(programa, true)
+}
+
+/// Como `revisar`, para un módulo que se importa desde Python: no necesita `principal`.
+pub fn revisar_modulo(programa: &ast::Programa) -> Result<ir::Programa, Error> {
+    revisar_con(programa, false)
+}
+
+fn revisar_con(programa: &ast::Programa, exige_principal: bool) -> Result<ir::Programa, Error> {
     let definiciones = revisar_definiciones(programa)?;
     let mut modulos = HashSet::new();
     let mut externos: HashMap<String, HashMap<String, Firma>> = HashMap::new();
@@ -136,6 +145,7 @@ pub fn revisar(programa: &ast::Programa) -> Result<ir::Programa, Error> {
     }
 
     match firmas.get("principal") {
+        None if !exige_principal => {}
         None => {
             return Err(Error::nuevo(
                 "el programa no tiene función principal",
