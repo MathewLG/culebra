@@ -1,0 +1,4 @@
+función principal():
+    imprimir("antes")
+    r: Resultado[Entero, Texto] = error("archivo no encontrado")
+    imprimir(r.valor())

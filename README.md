@@ -44,13 +44,17 @@ Culebra traduce tu programa a Rust y deja que el compilador de Rust lo convierta
 - **Estructuras** con campos tipados, que se crean como una llamada (`Punto(1, 2)` o `Punto(z = 2, x = 1)`) y se leen y cambian con `p.x`.
 - **Métodos de Texto:** `minúsculas`, `mayúsculas`, `recortar`, `separar`, `reemplazar`, `empieza_con`, `termina_con`, `buscar`, `contar` y `unir`. También `texto[0]` y `para letra en texto:`.
 - **Argumentos con nombre** en funciones y estructuras: `area(alto = 2, ancho = 3)`.
+- **Enumeraciones** con datos (`enumeración Forma:` con variantes como `Circulo(radio: Decimal)`), que se crean con `Forma.Circulo(2)` y se revisan con `coincidir`. El compilador avisa si falta un caso o si uno nunca se alcanza.
+- **`coincidir`** sobre enumeraciones, `Opción`, `Resultado`, números, textos y Booleanos, con `caso _:` para lo demás.
+- **`Opción[T]`** (`algo(x)` o `nada`) y **`Resultado[T, E]`** (`ok(x)` o `error(e)`), con `?` para regresar el error en cuanto aparece, y los métodos `es_algo`, `es_ok`, `valor` y `valor_o`.
+- **Variables con tipo escrito**, como en Python: `x: Opción[Entero] = nada`.
 - **Errores al ejecutar en español:** división entre cero y desbordes de `Entero` detienen el programa con un mensaje claro, en lugar de dar un resultado equivocado.
 
 Las palabras clave aceptan acento o no (`función` o `funcion`). Como `y`, `o` y `no` son palabras clave, no se pueden usar como nombres de variable.
 
 Como en Python, una lista o una estructura se comparte: después de `b = a`, un cambio en `b` también se ve en `a`. `imprimir` las muestra igual que Python: `[1, 2.5, 'hola']`, `Punto(x=1.0, z=2.0)`.
 
-Lo que sigue en la fase 2: enumeraciones, `coincidir`, `Opción`, `Resultado`, diccionarios y funciones anónimas.
+Lo que sigue en la fase 2: diccionarios, comprensiones de lista y funciones anónimas.
 
 ## Uso
 

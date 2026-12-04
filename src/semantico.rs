@@ -10,8 +10,8 @@ use crate::error::{Error, Posicion};
 use crate::ir::{self, FormaExpresion, FormaSentencia, Parte, Tipo};
 
 /// Nombres que Culebra ya usa para sus funciones integradas.
-const INTEGRADAS: [&str; 6] = [
-    "imprimir", "texto", "entero", "decimal", "longitud", "rango",
+const INTEGRADAS: [&str; 9] = [
+    "imprimir", "texto", "entero", "decimal", "longitud", "rango", "algo", "ok", "error",
 ];
 
 /// Nombres de tipos que no se pueden usar para una estructura.
@@ -30,8 +30,20 @@ const TIPOS_INTEGRADOS: [&str; 10] = [
 
 type Campos = Vec<(String, Tipo)>;
 
+/// Los tipos que define el programa: estructuras y enumeraciones.
+struct Definiciones {
+    estructuras: HashMap<String, Campos>,
+    enumeraciones: HashMap<String, Vec<(String, Campos)>>,
+}
+
+impl Definiciones {
+    fn existe(&self, nombre: &str) -> bool {
+        self.estructuras.contains_key(nombre) || self.enumeraciones.contains_key(nombre)
+    }
+}
+
 pub fn revisar(programa: &ast::Programa) -> Result<ir::Programa, Error> {
-    let estructuras = revisar_estructuras(programa)?;
+    let definiciones = revisar_definiciones(programa)?;
 
     let mut firmas: HashMap<String, Firma> = HashMap::new();
     for funcion in &programa.funciones {
@@ -42,12 +54,12 @@ pub fn revisar(programa: &ast::Programa) -> Result<ir::Programa, Error> {
             )
             .con_ayuda("elige otro nombre para tu función"));
         }
-        if estructuras.contains_key(&funcion.nombre) {
+        if definiciones.existe(&funcion.nombre) {
             return Err(Error::nuevo(
-                format!("ya existe una estructura llamada '{}'", funcion.nombre),
+                format!("ya existe un tipo llamado '{}'", funcion.nombre),
                 funcion.posicion,
             )
-            .con_ayuda("una función y una estructura no pueden llamarse igual"));
+            .con_ayuda("una función no puede llamarse igual que una estructura o enumeración"));
         }
         let mut parametros = Vec::new();
         let mut vistos = HashSet::new();
@@ -60,11 +72,11 @@ pub fn revisar(programa: &ast::Programa) -> Result<ir::Programa, Error> {
             }
             parametros.push((
                 parametro.nombre.clone(),
-                tipo_escrito(&parametro.tipo, &estructuras)?,
+                tipo_escrito(&parametro.tipo, &definiciones)?,
             ));
         }
         let retorno = match &funcion.retorno {
-            Some(tipo) => tipo_escrito(tipo, &estructuras)?,
+            Some(tipo) => tipo_escrito(tipo, &definiciones)?,
             None => Tipo::Nada,
         };
         let firma = Firma {
@@ -110,7 +122,7 @@ pub fn revisar(programa: &ast::Programa) -> Result<ir::Programa, Error> {
         let firma = &firmas[&funcion.nombre];
         let mut revisor = Revisor {
             firmas: &firmas,
-            estructuras: &estructuras,
+            definiciones: &definiciones,
             retorno: firma.retorno.clone(),
             ambitos: vec![firma.parametros.iter().cloned().collect()],
             cerradas: HashMap::new(),
@@ -141,59 +153,111 @@ pub fn revisar(programa: &ast::Programa) -> Result<ir::Programa, Error> {
         .iter()
         .map(|estructura| ir::Estructura {
             nombre: estructura.nombre.clone(),
-            campos: estructuras[&estructura.nombre].clone(),
+            campos: definiciones.estructuras[&estructura.nombre].clone(),
+        })
+        .collect();
+    let enumeraciones = programa
+        .enumeraciones
+        .iter()
+        .map(|enumeracion| ir::Enumeracion {
+            nombre: enumeracion.nombre.clone(),
+            variantes: definiciones.enumeraciones[&enumeracion.nombre].clone(),
         })
         .collect();
     Ok(ir::Programa {
         estructuras,
+        enumeraciones,
         funciones,
     })
 }
 
-/// Revisa las estructuras en dos pasos: primero los nombres, para que un campo pueda usar
-/// una estructura definida más abajo, y después los campos.
-fn revisar_estructuras(programa: &ast::Programa) -> Result<HashMap<String, Campos>, Error> {
-    let mut estructuras: HashMap<String, Campos> = HashMap::new();
+/// Revisa estructuras y enumeraciones en dos pasos: primero los nombres, para que un campo
+/// pueda usar un tipo definido más abajo (o el mismo tipo), y después los campos.
+fn revisar_definiciones(programa: &ast::Programa) -> Result<Definiciones, Error> {
+    let mut definiciones = Definiciones {
+        estructuras: HashMap::new(),
+        enumeraciones: HashMap::new(),
+    };
     let mut posiciones: HashMap<&str, Posicion> = HashMap::new();
-    for estructura in &programa.estructuras {
-        let nombre = estructura.nombre.as_str();
+    let nombres = programa
+        .estructuras
+        .iter()
+        .map(|e| (e.nombre.as_str(), e.posicion, true))
+        .chain(
+            programa
+                .enumeraciones
+                .iter()
+                .map(|e| (e.nombre.as_str(), e.posicion, false)),
+        );
+    for (nombre, posicion, es_estructura) in nombres {
         if TIPOS_INTEGRADOS.contains(&nombre) || INTEGRADAS.contains(&nombre) {
-            return Err(Error::nuevo(
-                format!("'{nombre}' ya es un nombre de Culebra"),
-                estructura.posicion,
-            )
-            .con_ayuda("elige otro nombre para tu estructura"));
+            return Err(
+                Error::nuevo(format!("'{nombre}' ya es un nombre de Culebra"), posicion)
+                    .con_ayuda("elige otro nombre para tu tipo"),
+            );
         }
-        if let Some(anterior) = posiciones.insert(nombre, estructura.posicion) {
-            return Err(Error::nuevo(
-                format!("la estructura '{nombre}' ya existe"),
-                estructura.posicion,
-            )
-            .con_ayuda(format!(
-                "la primera definición está en la línea {}",
-                anterior.linea
-            )));
+        if let Some(anterior) = posiciones.insert(nombre, posicion) {
+            return Err(
+                Error::nuevo(format!("el tipo '{nombre}' ya existe"), posicion).con_ayuda(format!(
+                    "la primera definición está en la línea {}",
+                    anterior.linea
+                )),
+            );
         }
-        estructuras.insert(nombre.to_string(), Vec::new());
+        if es_estructura {
+            definiciones
+                .estructuras
+                .insert(nombre.to_string(), Vec::new());
+        } else {
+            definiciones
+                .enumeraciones
+                .insert(nombre.to_string(), Vec::new());
+        }
     }
     for estructura in &programa.estructuras {
-        let mut campos = Vec::new();
-        let mut vistos = HashSet::new();
-        for campo in &estructura.campos {
-            if !vistos.insert(campo.nombre.as_str()) {
+        let campos = campos_tipados(&estructura.campos, &definiciones)?;
+        definiciones
+            .estructuras
+            .insert(estructura.nombre.clone(), campos);
+    }
+    for enumeracion in &programa.enumeraciones {
+        let mut variantes = Vec::new();
+        let mut vistas = HashSet::new();
+        for variante in &enumeracion.variantes {
+            if !vistas.insert(variante.nombre.as_str()) {
                 return Err(Error::nuevo(
-                    format!("el campo '{}' está repetido", campo.nombre),
-                    campo.posicion,
+                    format!("la variante '{}' está repetida", variante.nombre),
+                    variante.posicion,
                 ));
             }
-            campos.push((
-                campo.nombre.clone(),
-                tipo_escrito(&campo.tipo, &estructuras)?,
+            variantes.push((
+                variante.nombre.clone(),
+                campos_tipados(&variante.campos, &definiciones)?,
             ));
         }
-        estructuras.insert(estructura.nombre.clone(), campos);
+        definiciones
+            .enumeraciones
+            .insert(enumeracion.nombre.clone(), variantes);
     }
-    Ok(estructuras)
+    Ok(definiciones)
+}
+
+fn campos_tipados(campos: &[ast::Parametro], definiciones: &Definiciones) -> Result<Campos, Error> {
+    let mut tipados = Vec::new();
+    let mut vistos = HashSet::new();
+    for campo in campos {
+        if !vistos.insert(campo.nombre.as_str()) {
+            return Err(Error::nuevo(
+                format!("el campo '{}' está repetido", campo.nombre),
+                campo.posicion,
+            ));
+        }
+        tipados.push((
+            campo.nombre.clone(),
+            tipo_escrito(&campo.tipo, definiciones)?,
+        ));
+    }
+    Ok(tipados)
 }
 
 struct Firma {
@@ -204,7 +268,7 @@ struct Firma {
 
 struct Revisor<'a> {
     firmas: &'a HashMap<String, Firma>,
-    estructuras: &'a HashMap<String, Campos>,
+    definiciones: &'a Definiciones,
     retorno: Tipo,
     /// Variables visibles, del ámbito más externo (los parámetros) al más interno.
     ambitos: Vec<HashMap<String, Tipo>>,
@@ -238,15 +302,251 @@ impl Revisor<'_> {
         tipo: Tipo,
         cuerpo: &[ast::Sentencia],
     ) -> Result<Vec<ir::Sentencia>, Error> {
-        self.ambitos
-            .push(HashMap::from([(variable.to_string(), tipo)]));
         self.ciclos += 1;
-        let cuerpo = self.bloque_sin_ambito(cuerpo);
+        let cuerpo = self.bloque_con(vec![(variable.to_string(), tipo)], cuerpo);
         self.ciclos -= 1;
+        cuerpo
+    }
+
+    /// Un bloque con algunas variables ya declaradas al entrar.
+    fn bloque_con(
+        &mut self,
+        variables: Vec<(String, Tipo)>,
+        cuerpo: &[ast::Sentencia],
+    ) -> Result<Vec<ir::Sentencia>, Error> {
+        self.ambitos.push(variables.into_iter().collect());
+        let cuerpo = self.bloque_sin_ambito(cuerpo);
         if let Some(ambito) = self.ambitos.pop() {
             self.cerradas.extend(ambito);
         }
         cuerpo
+    }
+
+    fn coincidir(
+        &mut self,
+        valor: &ast::Expresion,
+        casos: &[ast::Caso],
+        posicion: Posicion,
+    ) -> Result<FormaSentencia, Error> {
+        let valor = self.valor(valor)?;
+        let tipo = valor.tipo.clone();
+        // Lo que ya cubren los casos anteriores, para detectar casos que nunca se alcanzan.
+        let mut cubiertos: Vec<String> = Vec::new();
+        let mut comodin: Option<Posicion> = None;
+        let mut revisados = Vec::new();
+        for caso in casos {
+            if let Some(linea) = comodin {
+                return Err(
+                    Error::nuevo("este caso nunca se alcanza", caso.posicion).con_ayuda(format!(
+                        "el caso _ de la línea {} ya cubre todo; ponlo al final",
+                        linea.linea
+                    )),
+                );
+            }
+            let (patron, variables, clave) = self.patron(&caso.patron, &tipo, caso.posicion)?;
+            if let Some(clave) = clave {
+                if cubiertos.contains(&clave) {
+                    return Err(Error::nuevo("este caso nunca se alcanza", caso.posicion)
+                        .con_ayuda("un caso anterior ya cubre el mismo valor"));
+                }
+                cubiertos.push(clave);
+            } else {
+                comodin = Some(caso.posicion);
+            }
+            let cuerpo = self.bloque_con(variables, &caso.cuerpo)?;
+            revisados.push((patron, cuerpo));
+        }
+        if comodin.is_none() {
+            let todos: Vec<String> = match &tipo {
+                Tipo::Enumeracion(nombre) => self.definiciones.enumeraciones[nombre]
+                    .iter()
+                    .map(|(variante, _)| variante.clone())
+                    .collect(),
+                Tipo::Opcion(_) => vec!["algo".to_string(), "nada".to_string()],
+                Tipo::Resultado(..) => vec!["ok".to_string(), "error".to_string()],
+                Tipo::Booleano => vec!["verdadero".to_string(), "falso".to_string()],
+                _ => vec![],
+            };
+            let faltan: Vec<&String> = todos.iter().filter(|v| !cubiertos.contains(v)).collect();
+            if todos.is_empty() || !faltan.is_empty() {
+                let ayuda = if faltan.is_empty() {
+                    "agrega caso _: al final para todos los demás valores".to_string()
+                } else {
+                    let faltan: Vec<&str> = faltan.iter().map(|v| v.as_str()).collect();
+                    format!(
+                        "faltan los casos: {}; o agrega caso _: al final",
+                        faltan.join(", ")
+                    )
+                };
+                return Err(Error::nuevo(
+                    format!(
+                        "este coincidir no cubre todos los valores de {}",
+                        tipo.nombre()
+                    ),
+                    posicion,
+                )
+                .con_ayuda(ayuda));
+            }
+        }
+        Ok(FormaSentencia::Coincidir {
+            valor,
+            casos: revisados,
+        })
+    }
+
+    /// Revisa un patrón contra el tipo del valor. Devuelve el patrón revisado, las variables
+    /// que declara y una clave que identifica lo que cubre (`None` para `_`).
+    #[allow(clippy::type_complexity)]
+    fn patron(
+        &mut self,
+        patron: &ast::Patron,
+        tipo: &Tipo,
+        posicion: Posicion,
+    ) -> Result<(ir::Patron, Vec<(String, Tipo)>, Option<String>), Error> {
+        match patron {
+            ast::Patron::Comodin => Ok((ir::Patron::Comodin, vec![], None)),
+            ast::Patron::Literal(literal) => {
+                if !matches!(
+                    tipo,
+                    Tipo::Entero | Tipo::Decimal | Tipo::Texto | Tipo::Booleano
+                ) {
+                    return Err(Error::nuevo(
+                        format!("un {} no se compara con un valor en un caso", tipo.nombre()),
+                        posicion,
+                    )
+                    .con_ayuda("usa sus variantes, por ejemplo: caso algo(x):"));
+                }
+                let valor = self.valor(literal)?;
+                let valor = convertir(valor, tipo).map_err(|valor| {
+                    Error::nuevo(
+                        format!(
+                            "este caso es {} y el valor del coincidir es {}",
+                            valor.tipo.nombre(),
+                            tipo.nombre()
+                        ),
+                        literal.posicion(),
+                    )
+                })?;
+                let clave = match &valor.forma {
+                    FormaExpresion::Booleano(true) => "verdadero".to_string(),
+                    FormaExpresion::Booleano(false) => "falso".to_string(),
+                    otra => format!("{otra:?}"),
+                };
+                Ok((ir::Patron::Literal(valor), vec![], Some(clave)))
+            }
+            ast::Patron::Nada => {
+                if !matches!(tipo, Tipo::Opcion(_)) {
+                    return Err(Error::nuevo(
+                        format!(
+                            "caso nada solo sirve con una Opción, y esto es {}",
+                            tipo.nombre()
+                        ),
+                        posicion,
+                    ));
+                }
+                Ok((
+                    ir::Patron::Variante {
+                        variante: "nada".to_string(),
+                        enlaces: vec![],
+                    },
+                    vec![],
+                    Some("nada".to_string()),
+                ))
+            }
+            ast::Patron::Variante { nombre, enlaces } => {
+                let campos: Vec<(String, Tipo)> = match (tipo, nombre.as_str()) {
+                    (Tipo::Enumeracion(enumeracion), variante) => {
+                        let variantes = &self.definiciones.enumeraciones[enumeracion];
+                        let Some((_, campos)) = variantes.iter().find(|(v, _)| v == variante)
+                        else {
+                            let nombres: Vec<&str> =
+                                variantes.iter().map(|(v, _)| v.as_str()).collect();
+                            return Err(Error::nuevo(
+                                format!("{enumeracion} no tiene la variante '{variante}'"),
+                                posicion,
+                            )
+                            .con_ayuda(format!("sus variantes son: {}", nombres.join(", "))));
+                        };
+                        campos.clone()
+                    }
+                    (Tipo::Opcion(valor), "algo") => vec![("valor".to_string(), (**valor).clone())],
+                    (Tipo::Resultado(valor, _), "ok") => {
+                        vec![("valor".to_string(), (**valor).clone())]
+                    }
+                    (Tipo::Resultado(_, error), "error") => {
+                        vec![("error".to_string(), (**error).clone())]
+                    }
+                    (Tipo::Opcion(_), _) => {
+                        return Err(Error::nuevo(
+                            format!("una Opción es algo(...) o nada, no '{nombre}'"),
+                            posicion,
+                        ));
+                    }
+                    (Tipo::Resultado(..), _) => {
+                        return Err(Error::nuevo(
+                            format!("un Resultado es ok(...) o error(...), no '{nombre}'"),
+                            posicion,
+                        ));
+                    }
+                    (otro, _) => {
+                        return Err(Error::nuevo(
+                            format!(
+                                "en un coincidir sobre un {} los casos son valores o _",
+                                otro.nombre()
+                            ),
+                            posicion,
+                        )
+                        .con_ayuda("por ejemplo: caso 1: o caso \"hola\":"));
+                    }
+                };
+                // `caso Circulo:` ignora todos los datos de la variante.
+                let enlaces: Vec<Option<String>> = if enlaces.is_empty() {
+                    vec![None; campos.len()]
+                } else {
+                    enlaces.clone()
+                };
+                if enlaces.len() != campos.len() {
+                    return Err(Error::nuevo(
+                        format!(
+                            "'{nombre}' tiene {} dato{} y el caso nombra {}",
+                            campos.len(),
+                            if campos.len() == 1 { "" } else { "s" },
+                            enlaces.len()
+                        ),
+                        posicion,
+                    )
+                    .con_ayuda("nombra cada dato, o usa _ para los que no te interesan"));
+                }
+                let mut variables = Vec::new();
+                let mut revisados = Vec::new();
+                for (enlace, (_, tipo_campo)) in enlaces.iter().zip(&campos) {
+                    match enlace {
+                        Some(variable) => {
+                            if variables
+                                .iter()
+                                .any(|(v, _): &(String, Tipo)| v == variable)
+                            {
+                                return Err(Error::nuevo(
+                                    format!("el nombre '{variable}' se repite en este caso"),
+                                    posicion,
+                                ));
+                            }
+                            variables.push((variable.clone(), tipo_campo.clone()));
+                            revisados.push(Some((variable.clone(), tipo_campo.clone())));
+                        }
+                        None => revisados.push(None),
+                    }
+                }
+                Ok((
+                    ir::Patron::Variante {
+                        variante: nombre.clone(),
+                        enlaces: revisados,
+                    },
+                    variables,
+                    Some(nombre.clone()),
+                ))
+            }
+        }
     }
 
     fn sentencia(&mut self, sentencia: &ast::Sentencia) -> Result<ir::Sentencia, Error> {
@@ -264,12 +564,13 @@ impl Revisor<'_> {
             }
             ast::Sentencia::Asignacion {
                 destino,
+                tipo,
                 operador,
                 valor,
                 posicion,
-            } => match destino {
+            } => match destino.as_ref() {
                 ast::Destino::Variable(nombre) => {
-                    self.asignacion(nombre, *operador, valor, *posicion)?
+                    self.asignacion(nombre, tipo.as_ref(), *operador, valor, *posicion)?
                 }
                 ast::Destino::Indice { objeto, indice } => {
                     self.asignar_indice(objeto, indice, *operador, valor, *posicion)?
@@ -312,6 +613,11 @@ impl Revisor<'_> {
             ast::Sentencia::Regresa { valor, posicion } => {
                 self.regresa(valor.as_ref(), *posicion)?
             }
+            ast::Sentencia::Coincidir {
+                valor,
+                casos,
+                posicion,
+            } => self.coincidir(valor, casos, *posicion)?,
             ast::Sentencia::Romper(posicion) | ast::Sentencia::Continuar(posicion) => {
                 let es_romper = matches!(sentencia, ast::Sentencia::Romper(_));
                 if self.ciclos == 0 {
@@ -334,11 +640,48 @@ impl Revisor<'_> {
     fn asignacion(
         &mut self,
         nombre: &str,
+        escrito: Option<&ast::TipoEscrito>,
         operador: Option<OperadorBinario>,
         valor: &ast::Expresion,
         posicion: Posicion,
     ) -> Result<FormaSentencia, Error> {
-        let actual = self.buscar(nombre);
+        let mut actual = self.buscar(nombre);
+        if let Some(escrito) = escrito {
+            let tipo = tipo_escrito(escrito, self.definiciones)?;
+            match &actual {
+                Some(existente) if *existente != tipo => {
+                    return Err(Error::nuevo(
+                        format!(
+                            "la variable '{nombre}' ya existe y es {}, no {}",
+                            existente.nombre(),
+                            tipo.nombre()
+                        ),
+                        escrito.posicion,
+                    ));
+                }
+                Some(_) => {}
+                None => {
+                    let valor = self.valor_con(valor, Some(&tipo))?;
+                    let valor = convertir(valor, &tipo).map_err(|valor| {
+                        Error::nuevo(
+                            format!(
+                                "la variable '{nombre}' es {} y le quieres guardar un {}",
+                                tipo.nombre(),
+                                valor.tipo.nombre()
+                            ),
+                            posicion,
+                        )
+                    })?;
+                    self.declarar(nombre, tipo.clone());
+                    return Ok(FormaSentencia::Declarar {
+                        nombre: nombre.to_string(),
+                        tipo,
+                        valor,
+                    });
+                }
+            }
+            actual = Some(tipo);
+        }
         let valor = match operador {
             None => self.valor_con(valor, actual.as_ref())?,
             Some(operador) => {
@@ -710,7 +1053,7 @@ impl Revisor<'_> {
                 argumentos,
                 posicion,
             } => {
-                return self.llamada(nombre, argumentos, *posicion);
+                return self.llamada(nombre, argumentos, *posicion, esperado);
             }
             ast::Expresion::Metodo {
                 objeto,
@@ -725,6 +1068,9 @@ impl Revisor<'_> {
                 nombre,
                 posicion,
             } => {
+                if let Some(enumeracion) = self.enumeracion_nombrada(objeto) {
+                    return self.variante(&enumeracion, nombre, None, *posicion);
+                }
                 let objeto = self.valor(objeto)?;
                 let tipo = self.tipo_de_campo(&objeto.tipo, nombre, *posicion)?;
                 (
@@ -760,12 +1106,66 @@ impl Revisor<'_> {
                 elementos,
                 posicion,
             } => return self.lista(elementos, *posicion, esperado),
+            ast::Expresion::Nada { posicion } => match esperado {
+                Some(tipo @ Tipo::Opcion(_)) => (tipo.clone(), FormaExpresion::Nada),
+                _ => {
+                    return Err(Error::nuevo("no sé de qué tipo es este nada", *posicion)
+                        .con_ayuda(
+                            "dale tipo a la variable, por ejemplo: x: Opción[Entero] = nada",
+                        ));
+                }
+            },
+            ast::Expresion::Probar { valor, posicion } => {
+                let valor = self.valor(valor)?;
+                let tipo = match (&valor.tipo, &self.retorno) {
+                    (Tipo::Resultado(dato, error), Tipo::Resultado(_, error_funcion))
+                        if error == error_funcion =>
+                    {
+                        (**dato).clone()
+                    }
+                    (Tipo::Resultado(_, error), Tipo::Resultado(_, error_funcion)) => {
+                        return Err(Error::nuevo(
+                            format!(
+                                "el error de este Resultado es {} y la función regresa errores {}",
+                                error.nombre(),
+                                error_funcion.nombre()
+                            ),
+                            *posicion,
+                        ));
+                    }
+                    (Tipo::Opcion(dato), Tipo::Opcion(_)) => (**dato).clone(),
+                    (Tipo::Resultado(..), _) => {
+                        return Err(Error::nuevo(
+                            "? solo se usa dentro de una función que regresa un Resultado",
+                            *posicion,
+                        )
+                        .con_ayuda("revisa el valor con coincidir, o cambia el tipo de regreso de la función"));
+                    }
+                    (Tipo::Opcion(_), _) => {
+                        return Err(Error::nuevo(
+                            "? con una Opción solo se usa dentro de una función que regresa una Opción",
+                            *posicion,
+                        )
+                        .con_ayuda("revisa el valor con coincidir, o usa valor_o(...)"));
+                    }
+                    (otro, _) => {
+                        return Err(Error::nuevo(
+                            format!(
+                                "? se usa con un Resultado o una Opción, y esto es {}",
+                                otro.nombre()
+                            ),
+                            *posicion,
+                        ));
+                    }
+                };
+                (tipo, FormaExpresion::Probar(Box::new(valor)))
+            }
             ast::Expresion::Construir {
                 tipo,
                 argumentos,
                 posicion,
             } => {
-                let tipo = tipo_escrito(tipo, self.estructuras)?;
+                let tipo = tipo_escrito(tipo, self.definiciones)?;
                 if !argumentos.is_empty() {
                     return Err(Error::nuevo(
                         format!("{}() se crea vacía, sin argumentos", tipo.nombre()),
@@ -881,7 +1281,7 @@ impl Revisor<'_> {
                 posicion,
             ));
         };
-        let campos = &self.estructuras[nombre];
+        let campos = &self.definiciones.estructuras[nombre];
         match campos.iter().find(|(c, _)| c == campo) {
             Some((_, tipo)) => Ok(tipo.clone()),
             None => {
@@ -899,9 +1299,13 @@ impl Revisor<'_> {
         nombre: &str,
         argumentos: &[ast::Argumento],
         posicion: Posicion,
+        esperado: Option<&Tipo>,
     ) -> Result<ir::Expresion, Error> {
+        if matches!(nombre, "algo" | "ok" | "error") {
+            return self.envolver(nombre, argumentos, posicion, esperado);
+        }
         if !INTEGRADAS.contains(&nombre) {
-            if let Some(campos) = self.estructuras.get(nombre) {
+            if let Some(campos) = self.definiciones.estructuras.get(nombre) {
                 let valores = self.ordenar_argumentos(
                     &format!("'{nombre}'"),
                     "campo",
@@ -1028,6 +1432,143 @@ impl Revisor<'_> {
         Ok(ir::Expresion { tipo, forma })
     }
 
+    /// `algo(x)`, `ok(x)` y `error(x)`. El tipo que no se ve en el argumento (el error de
+    /// un `ok`, el valor de un `error`) sale del lugar donde se usa.
+    fn envolver(
+        &mut self,
+        nombre: &str,
+        argumentos: &[ast::Argumento],
+        posicion: Posicion,
+        esperado: Option<&Tipo>,
+    ) -> Result<ir::Expresion, Error> {
+        let argumentos = sin_nombres(nombre, argumentos)?;
+        let [argumento] = argumentos.as_slice() else {
+            return Err(Error::nuevo(
+                format!(
+                    "{nombre} recibe 1 argumento y le diste {}",
+                    argumentos.len()
+                ),
+                posicion,
+            ));
+        };
+        let interno = match (nombre, esperado) {
+            ("algo", Some(Tipo::Opcion(valor))) => Some((**valor).clone()),
+            ("ok", Some(Tipo::Resultado(valor, _))) => Some((**valor).clone()),
+            ("error", Some(Tipo::Resultado(_, error))) => Some((**error).clone()),
+            _ => None,
+        };
+        let valor = self.valor_con(argumento, interno.as_ref())?;
+        let valor = match &interno {
+            Some(tipo) => convertir(valor, tipo).map_err(|valor| {
+                Error::nuevo(
+                    format!(
+                        "aquí se espera {nombre}({}) y le diste un {}",
+                        tipo.nombre(),
+                        valor.tipo.nombre()
+                    ),
+                    argumento.posicion(),
+                )
+            })?,
+            None => valor,
+        };
+        let (tipo, forma) = match (nombre, esperado) {
+            ("algo", _) => (
+                Tipo::Opcion(Box::new(valor.tipo.clone())),
+                FormaExpresion::Algo(Box::new(valor)),
+            ),
+            ("ok", Some(tipo @ Tipo::Resultado(..))) => {
+                (tipo.clone(), FormaExpresion::Ok(Box::new(valor)))
+            }
+            ("error", Some(tipo @ Tipo::Resultado(..))) => {
+                (tipo.clone(), FormaExpresion::Error(Box::new(valor)))
+            }
+            _ => {
+                return Err(Error::nuevo(
+                    format!("no sé de qué tipo es el Resultado de este {nombre}(...)"),
+                    posicion,
+                )
+                .con_ayuda("úsalo donde se sepa el tipo, como en regresa, o dale tipo a la variable: r: Resultado[Entero, Texto] = ..."));
+            }
+        };
+        Ok(ir::Expresion { tipo, forma })
+    }
+
+    /// Si la expresión es el nombre de una enumeración (y no una variable), su nombre.
+    fn enumeracion_nombrada(&self, expresion: &ast::Expresion) -> Option<String> {
+        match expresion {
+            ast::Expresion::Variable { nombre, .. }
+                if self.buscar(nombre).is_none()
+                    && self.definiciones.enumeraciones.contains_key(nombre) =>
+            {
+                Some(nombre.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// `Forma.Circulo(2.0)` o `Forma.Vacio`. `argumentos` es `None` cuando no hay paréntesis.
+    fn variante(
+        &mut self,
+        enumeracion: &str,
+        variante: &str,
+        argumentos: Option<&[ast::Argumento]>,
+        posicion: Posicion,
+    ) -> Result<ir::Expresion, Error> {
+        let variantes = &self.definiciones.enumeraciones[enumeracion];
+        let Some((_, campos)) = variantes.iter().find(|(v, _)| v == variante) else {
+            let nombres: Vec<&str> = variantes.iter().map(|(v, _)| v.as_str()).collect();
+            return Err(Error::nuevo(
+                format!("{enumeracion} no tiene la variante '{variante}'"),
+                posicion,
+            )
+            .con_ayuda(format!("sus variantes son: {}", nombres.join(", "))));
+        };
+        let campos = campos.clone();
+        let argumentos = match argumentos {
+            None if campos.is_empty() => &[][..],
+            None => {
+                return Err(Error::nuevo(
+                    format!("{enumeracion}.{variante} lleva datos"),
+                    posicion,
+                )
+                .con_ayuda(format!(
+                    "escríbelos entre paréntesis: {enumeracion}.{variante}(...)"
+                )));
+            }
+            Some(_) if campos.is_empty() => {
+                return Err(Error::nuevo(
+                    format!("{enumeracion}.{variante} no lleva datos"),
+                    posicion,
+                )
+                .con_ayuda(format!(
+                    "escríbela sin paréntesis: {enumeracion}.{variante}"
+                )));
+            }
+            Some(argumentos) => argumentos,
+        };
+        let valores = self.ordenar_argumentos(
+            &format!("'{enumeracion}.{variante}'"),
+            "campo",
+            argumentos,
+            &campos,
+            posicion,
+        )?;
+        let mut escritos: Vec<(usize, (String, ir::Expresion))> = valores
+            .into_iter()
+            .zip(&campos)
+            .map(|((orden, valor), (campo, _))| (orden, (campo.clone(), valor)))
+            .collect();
+        escritos.sort_by_key(|(orden, _)| *orden);
+        Ok(ir::Expresion {
+            tipo: Tipo::Enumeracion(enumeracion.to_string()),
+            forma: FormaExpresion::Variante {
+                enumeracion: enumeracion.to_string(),
+                variante: variante.to_string(),
+                campos: escritos.into_iter().map(|(_, campo)| campo).collect(),
+            },
+        })
+    }
+
     /// Acomoda los argumentos de una llamada en el orden de los parámetros (o campos).
     /// Devuelve, para cada parámetro, la posición en que se escribió su argumento y su valor
     /// ya convertido al tipo del parámetro.
@@ -1141,6 +1682,9 @@ impl Revisor<'_> {
         argumentos: &[ast::Argumento],
         posicion: Posicion,
     ) -> Result<ir::Expresion, Error> {
+        if let Some(enumeracion) = self.enumeracion_nombrada(objeto) {
+            return self.variante(&enumeracion, nombre, Some(argumentos), posicion);
+        }
         let objeto = self.valor(objeto)?;
         let canonico = sin_acentos(nombre);
         let argumentos = sin_nombres(nombre, argumentos)?;
@@ -1186,6 +1730,16 @@ impl Revisor<'_> {
                 ("unir", _) => (vec![&lista_de_textos], Tipo::Texto),
                 _ => return Err(metodo_desconocido(&objeto.tipo, nombre, posicion)),
             },
+            (Tipo::Opcion(valor) | Tipo::Resultado(valor, _), metodo) => {
+                let valor = &**valor;
+                match (metodo, &objeto.tipo) {
+                    ("es_algo" | "es_nada", Tipo::Opcion(_)) => (vec![], Tipo::Booleano),
+                    ("es_ok" | "es_error", Tipo::Resultado(..)) => (vec![], Tipo::Booleano),
+                    ("valor", _) => (vec![], valor.clone()),
+                    ("valor_o", _) => (vec![valor], valor.clone()),
+                    _ => return Err(metodo_desconocido(&objeto.tipo, nombre, posicion)),
+                }
+            }
             (otro, _) => return Err(metodo_desconocido(otro, nombre, posicion)),
         };
         if argumentos.len() != parametros.len() {
@@ -1270,7 +1824,10 @@ fn valor_inicial(tipo: &Tipo) -> Option<String> {
         Tipo::Texto => "\"\"".to_string(),
         Tipo::Booleano => "falso".to_string(),
         Tipo::Lista(_) => format!("{}()", tipo.nombre()),
-        Tipo::Nada | Tipo::Estructura(_) => return None,
+        Tipo::Opcion(_) => "nada".to_string(),
+        Tipo::Nada | Tipo::Estructura(_) | Tipo::Enumeracion(_) | Tipo::Resultado(..) => {
+            return None;
+        }
     })
 }
 
@@ -1282,6 +1839,8 @@ fn metodo_desconocido(tipo: &Tipo, nombre: &str, posicion: Posicion) -> Error {
         Tipo::Texto => {
             "minúsculas, mayúsculas, recortar, separar, reemplazar, empieza_con, termina_con, buscar, contar, unir"
         }
+        Tipo::Opcion(_) => "es_algo, es_nada, valor, valor_o",
+        Tipo::Resultado(..) => "es_ok, es_error, valor, valor_o",
         _ => {
             return Error::nuevo(format!("un {} no tiene métodos", tipo.nombre()), posicion);
         }
@@ -1326,10 +1885,7 @@ fn sin_acentos(nombre: &str) -> String {
         .collect()
 }
 
-fn tipo_escrito(
-    tipo: &ast::TipoEscrito,
-    estructuras: &HashMap<String, Campos>,
-) -> Result<Tipo, Error> {
+fn tipo_escrito(tipo: &ast::TipoEscrito, definiciones: &Definiciones) -> Result<Tipo, Error> {
     let sin_argumentos = |resultado: Tipo| {
         if tipo.argumentos.is_empty() {
             Ok(resultado)
@@ -1340,29 +1896,58 @@ fn tipo_escrito(
             ))
         }
     };
+    let argumentos = |cantidad: usize, ejemplo: &str| -> Result<Vec<Tipo>, Error> {
+        if tipo.argumentos.len() != cantidad {
+            let cuantos = if cantidad == 1 {
+                "exactamente un tipo".to_string()
+            } else {
+                format!("{cantidad} tipos")
+            };
+            return Err(Error::nuevo(
+                format!("{} lleva {cuantos} entre corchetes", tipo.nombre),
+                tipo.posicion,
+            )
+            .con_ayuda(format!("por ejemplo: {ejemplo}")));
+        }
+        tipo.argumentos
+            .iter()
+            .map(|argumento| tipo_escrito(argumento, definiciones))
+            .collect()
+    };
     match tipo.nombre.as_str() {
         "Entero" => sin_argumentos(Tipo::Entero),
         "Decimal" => sin_argumentos(Tipo::Decimal),
         "Texto" => sin_argumentos(Tipo::Texto),
         "Booleano" => sin_argumentos(Tipo::Booleano),
-        "Lista" => match tipo.argumentos.as_slice() {
-            [elemento] => Ok(Tipo::Lista(Box::new(tipo_escrito(elemento, estructuras)?))),
-            _ => Err(Error::nuevo(
-                "una Lista lleva exactamente un tipo entre corchetes",
-                tipo.posicion,
-            )
-            .con_ayuda("por ejemplo: Lista[Entero]")),
-        },
-        "Diccionario" | "Opción" | "Opcion" | "Resultado" => Err(Error::nuevo(
+        "Lista" => {
+            let [elemento] = <[Tipo; 1]>::try_from(argumentos(1, "Lista[Entero]")?)
+                .unwrap_or_else(|_| unreachable!("se revisó la cantidad"));
+            Ok(Tipo::Lista(Box::new(elemento)))
+        }
+        "Opción" | "Opcion" => {
+            let [valor] = <[Tipo; 1]>::try_from(argumentos(1, "Opción[Entero]")?)
+                .unwrap_or_else(|_| unreachable!("se revisó la cantidad"));
+            Ok(Tipo::Opcion(Box::new(valor)))
+        }
+        "Resultado" => {
+            let [valor, error] =
+                <[Tipo; 2]>::try_from(argumentos(2, "Resultado[Entero, Texto]")?)
+                    .unwrap_or_else(|_| unreachable!("se revisó la cantidad"));
+            Ok(Tipo::Resultado(Box::new(valor), Box::new(error)))
+        }
+        "Diccionario" => Err(Error::nuevo(
             format!("el tipo {} todavía no existe en Culebra", tipo.nombre),
             tipo.posicion,
         )),
-        nombre if estructuras.contains_key(nombre) => {
+        nombre if definiciones.estructuras.contains_key(nombre) => {
             sin_argumentos(Tipo::Estructura(nombre.to_string()))
+        }
+        nombre if definiciones.enumeraciones.contains_key(nombre) => {
+            sin_argumentos(Tipo::Enumeracion(nombre.to_string()))
         }
         otro => Err(
             Error::nuevo(format!("no conozco el tipo '{otro}'"), tipo.posicion)
-                .con_ayuda("los tipos disponibles son Entero, Decimal, Texto, Booleano, Lista[...] y las estructuras de tu programa"),
+                .con_ayuda("los tipos disponibles son Entero, Decimal, Texto, Booleano, Lista[...], Opción[...], Resultado[...] y los tipos de tu programa"),
         ),
     }
 }
@@ -1448,7 +2033,7 @@ fn binaria(
             Some(construir(Tipo::Booleano, izquierda, derecha))
         }
         O::Igual | O::Distinto
-            if a == b && matches!(a, Tipo::Booleano | Tipo::Lista(_) | Tipo::Estructura(_)) =>
+            if a == b && !a.es_numero() && a != Tipo::Texto && a != Tipo::Nada =>
         {
             Some(construir(Tipo::Booleano, izquierda, derecha))
         }
@@ -1483,6 +2068,10 @@ fn siempre_regresa(cuerpo: &[ir::Sentencia]) -> bool {
             ramas,
             sino: Some(sino),
         } => ramas.iter().all(|(_, cuerpo)| siempre_regresa(cuerpo)) && siempre_regresa(sino),
+        // Un coincidir revisado siempre cubre todos los valores.
+        FormaSentencia::Coincidir { casos, .. } => {
+            casos.iter().all(|(_, cuerpo)| siempre_regresa(cuerpo))
+        }
         _ => false,
     })
 }
@@ -1732,6 +2321,71 @@ mod pruebas {
                 "    imprimir(\"A\".minúsculas(), \"A\".minusculas())\n"
             ))
             .is_ok()
+        );
+    }
+
+    const FORMA: &str = "enumeración Forma:\n    Circulo(radio: Decimal)\n    Vacio\n";
+
+    #[test]
+    fn variante_sin_datos_con_parentesis() {
+        let fuente = format!("{FORMA}función principal():\n    f = Forma.Vacio()\n");
+        assert_eq!(error(&fuente), "Forma.Vacio no lleva datos");
+    }
+
+    #[test]
+    fn variante_con_datos_sin_parentesis() {
+        let fuente = format!("{FORMA}función principal():\n    f = Forma.Circulo\n");
+        assert_eq!(error(&fuente), "Forma.Circulo lleva datos");
+    }
+
+    #[test]
+    fn caso_con_datos_de_mas() {
+        let fuente = format!(
+            "{FORMA}función principal():\n    coincidir Forma.Vacio:\n        caso Circulo(r, s):\n            regresa\n        caso _:\n            regresa\n"
+        );
+        assert_eq!(error(&fuente), "'Circulo' tiene 1 dato y el caso nombra 2");
+    }
+
+    #[test]
+    fn coincidir_sobre_entero_necesita_comodin() {
+        let cuerpo = "    coincidir 1:\n        caso 1:\n            regresa\n";
+        assert_eq!(
+            error(&en_principal(cuerpo)),
+            "este coincidir no cubre todos los valores de Entero"
+        );
+    }
+
+    #[test]
+    fn coincidir_que_regresa_en_todos_los_casos_cuenta_como_regreso() {
+        let fuente = format!(
+            "{FORMA}función area(f: Forma) -> Decimal:\n    coincidir f:\n        caso Circulo(r):\n            regresa r\n        caso Vacio:\n            regresa 0\nfunción principal():\n    imprimir(area(Forma.Vacio))\n"
+        );
+        assert!(revisar_fuente(&fuente).is_ok());
+    }
+
+    #[test]
+    fn error_de_otro_tipo_con_probar() {
+        let fuente = "función f() -> Resultado[Entero, Texto]:\n    regresa ok(1)\nfunción g() -> Resultado[Entero, Entero]:\n    x = f()?\n    regresa ok(x)\nfunción principal():\n    imprimir(g())\n";
+        assert_eq!(
+            error(fuente),
+            "el error de este Resultado es Texto y la función regresa errores Entero"
+        );
+    }
+
+    #[test]
+    fn ok_sin_tipo_conocido() {
+        assert_eq!(
+            error(&en_principal("    r = ok(1)\n")),
+            "no sé de qué tipo es el Resultado de este ok(...)"
+        );
+    }
+
+    #[test]
+    fn declaracion_con_tipo_convierte_el_valor() {
+        assert!(revisar_fuente(&en_principal("    x: Decimal = 1\n    x = 2.5\n")).is_ok());
+        assert_eq!(
+            error(&en_principal("    x: Texto = 1\n")),
+            "la variable 'x' es Texto y le quieres guardar un Entero"
         );
     }
 

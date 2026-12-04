@@ -1,0 +1,8 @@
+función dividir(a: Entero, b: Entero) -> Resultado[Entero, Texto]:
+    si b == 0:
+        regresa error("división entre cero")
+    regresa ok(a // b)
+
+función principal():
+    x = dividir(10, 2)?
+    imprimir(x)

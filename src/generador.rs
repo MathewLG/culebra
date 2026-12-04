@@ -17,8 +17,8 @@ use std::fmt::Write;
 
 use crate::ast::{OperadorBinario, OperadorUnario};
 use crate::ir::{
-    Estructura, Expresion, FormaExpresion, FormaSentencia, Funcion, Parte, Programa, Sentencia,
-    Tipo,
+    Enumeracion, Estructura, Expresion, FormaExpresion, FormaSentencia, Funcion, Parte, Patron,
+    Programa, Sentencia, Tipo,
 };
 
 const APOYO: &str = r#"use std::cell::RefCell;
@@ -210,6 +210,46 @@ fn culebra_repr_texto(texto: &str) -> String {
     resultado
 }
 
+impl<T: CulebraMostrar> CulebraMostrar for Option<T> {
+    fn mostrar(&self) -> String {
+        match self {
+            Some(valor) => format!("algo({})", valor.repr()),
+            None => "nada".to_string(),
+        }
+    }
+}
+
+impl<T: CulebraMostrar, E: CulebraMostrar> CulebraMostrar for Result<T, E> {
+    fn mostrar(&self) -> String {
+        match self {
+            Ok(valor) => format!("ok({})", valor.repr()),
+            Err(error) => format!("error({})", error.repr()),
+        }
+    }
+}
+
+fn culebra_valor_opcion<T>(opcion: Option<T>) -> T {
+    opcion.unwrap_or_else(|| culebra_falla("se pidió el valor de una Opción que es nada"))
+}
+
+fn culebra_valor_resultado<T, E: CulebraMostrar>(resultado: Result<T, E>) -> T {
+    match resultado {
+        Ok(valor) => valor,
+        Err(error) => culebra_falla(&format!(
+            "se pidió el valor de un Resultado que es error({})",
+            error.repr()
+        )),
+    }
+}
+
+fn culebra_opcion_o<T>(opcion: Option<T>, otro: T) -> T {
+    opcion.unwrap_or(otro)
+}
+
+fn culebra_resultado_o<T, E>(resultado: Result<T, E>, otro: T) -> T {
+    resultado.unwrap_or(otro)
+}
+
 type CulebraLista<T> = Rc<RefCell<Vec<T>>>;
 
 fn culebra_lista<T>(elementos: Vec<T>) -> CulebraLista<T> {
@@ -397,6 +437,7 @@ pub fn generar(programa: &Programa, archivo: &str) -> String {
         rust: String::new(),
         archivo: archivo.to_string(),
         contador: 0,
+        enumeraciones: programa.enumeraciones.clone(),
     };
     let _ = writeln!(
         generador.rust,
@@ -412,6 +453,10 @@ pub fn generar(programa: &Programa, archivo: &str) -> String {
         generador.rust.push('\n');
         generador.estructura(estructura);
     }
+    for enumeracion in &programa.enumeraciones {
+        generador.rust.push('\n');
+        generador.enumeracion(enumeracion);
+    }
     for funcion in &programa.funciones {
         generador.rust.push('\n');
         generador.funcion(funcion);
@@ -426,6 +471,8 @@ struct Generador {
     archivo: String,
     /// Para dar nombres únicos a las variables auxiliares de los ciclos.
     contador: usize,
+    /// Para escribir los patrones de `coincidir`, que nombran los campos de cada variante.
+    enumeraciones: Vec<Enumeracion>,
 }
 
 impl Generador {
@@ -464,6 +511,63 @@ impl Generador {
                 .collect::<String>()
         );
         self.rust.push_str("    }\n}\n");
+    }
+
+    fn enumeracion(&mut self, enumeracion: &Enumeracion) {
+        let nombre = nombre_enumeracion(&enumeracion.nombre);
+        self.rust.push_str("#[derive(PartialEq)]\n");
+        let _ = writeln!(self.rust, "enum {nombre} {{");
+        for (variante, campos) in &enumeracion.variantes {
+            if campos.is_empty() {
+                let _ = writeln!(self.rust, "    {},", variable(variante));
+            } else {
+                let campos: Vec<String> = campos
+                    .iter()
+                    .map(|(campo, tipo)| format!("{}: {}", variable(campo), tipo_rust(tipo)))
+                    .collect();
+                let _ = writeln!(
+                    self.rust,
+                    "    {} {{ {} }},",
+                    variable(variante),
+                    campos.join(", ")
+                );
+            }
+        }
+        self.rust.push_str("}\n\n");
+        let _ = writeln!(self.rust, "impl CulebraMostrar for Rc<{nombre}> {{");
+        self.rust
+            .push_str("    fn mostrar(&self) -> String {\n        match &**self {\n");
+        for (variante, campos) in &enumeracion.variantes {
+            let visible = format!("{}.{variante}", enumeracion.nombre);
+            if campos.is_empty() {
+                let _ = writeln!(
+                    self.rust,
+                    "            {nombre}::{} => \"{visible}\".to_string(),",
+                    variable(variante)
+                );
+                continue;
+            }
+            let patrones: Vec<String> = campos
+                .iter()
+                .enumerate()
+                .map(|(i, (campo, _))| format!("{}: culebra_c{i}", variable(campo)))
+                .collect();
+            let formato: Vec<String> = campos
+                .iter()
+                .map(|(campo, _)| format!("{campo}={{}}"))
+                .collect();
+            let valores: String = (0..campos.len())
+                .map(|i| format!(", culebra_c{i}.repr()"))
+                .collect();
+            let _ = writeln!(
+                self.rust,
+                "            {nombre}::{} {{ {} }} => format!(\"{visible}({})\"{valores}),",
+                variable(variante),
+                patrones.join(", "),
+                formato.join(", ")
+            );
+        }
+        self.rust.push_str("        }\n    }\n}\n");
     }
 
     fn funcion(&mut self, funcion: &Funcion) {
@@ -602,6 +706,7 @@ impl Generador {
                 let texto = format!("return {};", expresion_rust(valor));
                 self.linea(nivel, &texto);
             }
+            FormaSentencia::Coincidir { valor, casos } => self.coincidir(valor, casos, nivel),
             FormaSentencia::Regresa(None) => self.linea(nivel, "return;"),
             FormaSentencia::Romper => self.linea(nivel, "break;"),
             FormaSentencia::Continuar => self.linea(nivel, "continue;"),
@@ -678,6 +783,114 @@ impl Generador {
         self.linea(nivel, "}");
     }
 
+    fn coincidir(&mut self, valor: &Expresion, casos: &[(Patron, Vec<Sentencia>)], nivel: usize) {
+        let n = self.contador;
+        self.contador += 1;
+        let valor_v = format!("culebra_m_{n}");
+        let dentro = nivel + 1;
+        self.linea(nivel, "{");
+        self.linea(
+            dentro,
+            &format!("let {valor_v} = {};", expresion_rust(valor)),
+        );
+        let con_literales = casos
+            .iter()
+            .any(|(patron, _)| matches!(patron, Patron::Literal(_)));
+        if con_literales {
+            // Un Booleano con sus dos casos cubre todo: el último va en `else` para que
+            // rustc sepa que no falta ningún camino.
+            for (indice, (patron, cuerpo)) in casos.iter().enumerate() {
+                let ultimo = indice + 1 == casos.len();
+                let entrada = if indice == 0 { "" } else { "} else " };
+                let texto = match patron {
+                    Patron::Literal(literal) if !(ultimo && valor.tipo == Tipo::Booleano) => {
+                        format!("{entrada}if {valor_v} == {} {{", expresion_rust(literal))
+                    }
+                    _ if indice == 0 => "{".to_string(),
+                    _ => "} else {".to_string(),
+                };
+                self.linea(dentro, &texto);
+                self.bloque(cuerpo, dentro + 1);
+            }
+            self.linea(dentro, "}");
+            self.linea(nivel, "}");
+            return;
+        }
+        let objetivo = match valor.tipo {
+            Tipo::Enumeracion(_) => format!("&*{valor_v}"),
+            _ => format!("&{valor_v}"),
+        };
+        self.linea(dentro, &format!("match {objetivo} {{"));
+        for (patron, cuerpo) in casos {
+            let (texto, enlaces) = match patron {
+                Patron::Comodin | Patron::Literal(_) => ("_".to_string(), vec![]),
+                Patron::Variante { variante, enlaces } => (
+                    self.patron_rust(&valor.tipo, variante, enlaces),
+                    enlaces.clone(),
+                ),
+            };
+            self.linea(dentro + 1, &format!("{texto} => {{"));
+            for (i, enlace) in enlaces.iter().enumerate() {
+                if let Some((nombre, tipo)) = enlace {
+                    self.linea(
+                        dentro + 2,
+                        &format!(
+                            "let mut {}: {} = culebra_c{i}.clone();",
+                            variable(nombre),
+                            tipo_rust(tipo)
+                        ),
+                    );
+                }
+            }
+            self.bloque(cuerpo, dentro + 2);
+            self.linea(dentro + 1, "}");
+        }
+        self.linea(dentro, "}");
+        self.linea(nivel, "}");
+    }
+
+    /// El patrón de Rust para una variante; el dato `i` queda en `culebra_c{i}` si se usa.
+    fn patron_rust(
+        &self,
+        tipo: &Tipo,
+        variante: &str,
+        enlaces: &[Option<(String, Tipo)>],
+    ) -> String {
+        let dato = |i: usize| {
+            if enlaces[i].is_some() {
+                format!("culebra_c{i}")
+            } else {
+                "_".to_string()
+            }
+        };
+        match (tipo, variante) {
+            (Tipo::Opcion(_), "algo") => format!("Some({})", dato(0)),
+            (Tipo::Opcion(_), _) => "None".to_string(),
+            (Tipo::Resultado(..), "ok") => format!("Ok({})", dato(0)),
+            (Tipo::Resultado(..), _) => format!("Err({})", dato(0)),
+            (Tipo::Enumeracion(nombre), variante) => {
+                let base = format!("{}::{}", nombre_enumeracion(nombre), variable(variante));
+                let campos = self
+                    .enumeraciones
+                    .iter()
+                    .find(|e| &e.nombre == nombre)
+                    .and_then(|e| e.variantes.iter().find(|(v, _)| v == variante))
+                    .map(|(_, campos)| campos.clone())
+                    .unwrap_or_default();
+                if campos.is_empty() {
+                    return base;
+                }
+                let campos: Vec<String> = campos
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (campo, _))| format!("{}: {}", variable(campo), dato(i)))
+                    .collect();
+                format!("{base} {{ {} }}", campos.join(", "))
+            }
+            _ => "_".to_string(),
+        }
+    }
+
     /// Recorre una lista por índice, revisando el largo en cada vuelta como Python, para que
     /// el cuerpo pueda cambiar la lista sin que haya un préstamo abierto.
     fn para_en(&mut self, nombre: &str, coleccion: &Expresion, cuerpo: &[Sentencia], nivel: usize) {
@@ -720,6 +933,10 @@ fn nombre_estructura(nombre: &str) -> String {
     format!("Est_{nombre}")
 }
 
+fn nombre_enumeracion(nombre: &str) -> String {
+    format!("Enum_{nombre}")
+}
+
 fn tipo_rust(tipo: &Tipo) -> String {
     match tipo {
         Tipo::Entero => "i64".to_string(),
@@ -729,6 +946,11 @@ fn tipo_rust(tipo: &Tipo) -> String {
         Tipo::Nada => "()".to_string(),
         Tipo::Lista(elemento) => format!("CulebraLista<{}>", tipo_rust(elemento)),
         Tipo::Estructura(nombre) => format!("Rc<RefCell<{}>>", nombre_estructura(nombre)),
+        Tipo::Enumeracion(nombre) => format!("Rc<{}>", nombre_enumeracion(nombre)),
+        Tipo::Opcion(valor) => format!("Option<{}>", tipo_rust(valor)),
+        Tipo::Resultado(valor, error) => {
+            format!("Result<{}, {}>", tipo_rust(valor), tipo_rust(error))
+        }
     }
 }
 
@@ -749,10 +971,12 @@ fn variable(nombre: &str) -> String {
         || nombre.starts_with("culebra_")
         || nombre.starts_with("v_")
         || nombre.starts_with("Est_")
+        || nombre.starts_with("Enum_")
         || nombre == "Rc"
         || nombre == "RefCell"
         || nombre == "CulebraLista"
         || nombre == "CulebraMostrar"
+        || matches!(nombre, "Some" | "None" | "Ok" | "Err" | "Option" | "Result")
     {
         format!("v_{nombre}")
     } else {
@@ -858,6 +1082,41 @@ fn expresion_rust(expresion: &Expresion) -> String {
             metodo,
             argumentos,
         } => metodo_rust(objeto, metodo, argumentos),
+        FormaExpresion::Nada => format!("None::<{}>", tipo_interno(&expresion.tipo, 0)),
+        FormaExpresion::Algo(valor) => format!("Some({})", expresion_rust(valor)),
+        FormaExpresion::Ok(valor) => format!(
+            "Ok::<{}, {}>({})",
+            tipo_interno(&expresion.tipo, 0),
+            tipo_interno(&expresion.tipo, 1),
+            expresion_rust(valor)
+        ),
+        FormaExpresion::Error(valor) => format!(
+            "Err::<{}, {}>({})",
+            tipo_interno(&expresion.tipo, 0),
+            tipo_interno(&expresion.tipo, 1),
+            expresion_rust(valor)
+        ),
+        FormaExpresion::Variante {
+            enumeracion,
+            variante,
+            campos,
+        } => {
+            let base = format!(
+                "{}::{}",
+                nombre_enumeracion(enumeracion),
+                variable(variante)
+            );
+            if campos.is_empty() {
+                format!("Rc::new({base})")
+            } else {
+                let campos: Vec<String> = campos
+                    .iter()
+                    .map(|(campo, valor)| format!("{}: {}", variable(campo), expresion_rust(valor)))
+                    .collect();
+                format!("Rc::new({base} {{ {} }})", campos.join(", "))
+            }
+        }
+        FormaExpresion::Probar(valor) => format!("({})?", expresion_rust(valor)),
         FormaExpresion::Imprimir(argumentos) => {
             if argumentos.is_empty() {
                 return "println!()".to_string();
@@ -895,9 +1154,36 @@ fn expresion_rust(expresion: &Expresion) -> String {
     }
 }
 
+/// El tipo de Rust del dato de una `Opción` (`indice` 0) o del valor o error de un
+/// `Resultado` (`indice` 0 o 1).
+fn tipo_interno(tipo: &Tipo, indice: usize) -> String {
+    match (tipo, indice) {
+        (Tipo::Opcion(valor), _) | (Tipo::Resultado(valor, _), 0) => tipo_rust(valor),
+        (Tipo::Resultado(_, error), _) => tipo_rust(error),
+        _ => unreachable!("solo una Opción o un Resultado tienen tipos internos"),
+    }
+}
+
 fn metodo_rust(objeto: &Expresion, metodo: &str, argumentos: &[Expresion]) -> String {
     let objeto_rust = expresion_rust(objeto);
     let argumentos: Vec<String> = argumentos.iter().map(expresion_rust).collect();
+    match (&objeto.tipo, metodo) {
+        (Tipo::Opcion(_), "es_algo") => return format!("({objeto_rust}).is_some()"),
+        (Tipo::Opcion(_), "es_nada") => return format!("({objeto_rust}).is_none()"),
+        (Tipo::Resultado(..), "es_ok") => return format!("({objeto_rust}).is_ok()"),
+        (Tipo::Resultado(..), "es_error") => return format!("({objeto_rust}).is_err()"),
+        (Tipo::Opcion(_), "valor") => return format!("culebra_valor_opcion({objeto_rust})"),
+        (Tipo::Resultado(..), "valor") => {
+            return format!("culebra_valor_resultado({objeto_rust})");
+        }
+        (Tipo::Opcion(_), _) => {
+            return format!("culebra_opcion_o({objeto_rust}, {})", argumentos[0]);
+        }
+        (Tipo::Resultado(..), _) => {
+            return format!("culebra_resultado_o({objeto_rust}, {})", argumentos[0]);
+        }
+        _ => {}
+    }
     let funcion = match (&objeto.tipo, metodo, argumentos.len()) {
         (Tipo::Lista(_), "sacar", 1) => "culebra_sacar_en",
         (Tipo::Lista(_), "sacar", _) => "culebra_sacar",

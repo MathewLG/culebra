@@ -1,0 +1,7 @@
+función principal():
+    n = 3
+    coincidir n:
+        caso _:
+            imprimir("cualquiera")
+        caso 3:
+            imprimir("tres")

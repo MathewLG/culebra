@@ -1,0 +1,105 @@
+enumeración Forma:
+    Circulo(radio: Decimal)
+    Rectangulo(ancho: Decimal, alto: Decimal)
+    Vacio
+
+función area(f: Forma) -> Decimal:
+    coincidir f:
+        caso Circulo(r):
+            regresa 3.0 * r * r
+        caso Rectangulo(a, h):
+            regresa a * h
+        caso Vacio:
+            regresa 0
+
+función dividir(a: Entero, b: Entero) -> Resultado[Entero, Texto]:
+    si b == 0:
+        regresa error("división entre cero")
+    regresa ok(a // b)
+
+función calcular(a: Entero, b: Entero, c: Entero) -> Resultado[Entero, Texto]:
+    x = dividir(a, b)?
+    y2 = dividir(x, c)?
+    regresa ok(x + y2)
+
+función buscar(l: Lista[Texto], t: Texto) -> Opción[Entero]:
+    para i en rango(longitud(l)):
+        si l[i] == t:
+            regresa algo(i)
+    regresa nada
+
+función principal():
+    formas = [Forma.Circulo(1), Forma.Rectangulo(alto = 2, ancho = 3), Forma.Vacio]
+    imprimir(formas)
+    para f en formas:
+        imprimir(area(f))
+    imprimir(calcular(100, 5, 2), calcular(1, 0, 2), calcular(10, 1, 0))
+    imprimir(buscar(["a", "b"], "b"), buscar(["a"], "z"))
+    r = buscar(["x"], "x")
+    coincidir r:
+        caso algo(i):
+            imprimir("está en", i)
+        caso nada:
+            imprimir("no está")
+    n: Opción[Decimal] = nada
+    imprimir(n, n.es_nada(), n.valor_o(2), buscar(["q"], "q").valor())
+    coincidir 3:
+        caso 1:
+            imprimir("uno")
+        caso 3:
+            imprimir("tres")
+        caso _:
+            imprimir("otro")
+    imprimir(Forma.Vacio == Forma.Vacio, Forma.Circulo(1) == Forma.Circulo(2))
+    principal2()
+
+enumeración Arbol:
+    Hoja
+    Nodo(izquierda: Arbol, valor: Entero, derecha: Arbol)
+
+función insertar(a: Arbol, v: Entero) -> Arbol:
+    coincidir a:
+        caso Hoja:
+            regresa Arbol.Nodo(Arbol.Hoja, v, Arbol.Hoja)
+        caso Nodo(i, x, d):
+            si v < x:
+                regresa Arbol.Nodo(insertar(i, v), x, d)
+            regresa Arbol.Nodo(i, x, insertar(d, v))
+
+función en_orden(a: Arbol, salida: Lista[Entero]):
+    coincidir a:
+        caso Arbol.Nodo(i, x, d):
+            en_orden(i, salida)
+            salida.agregar(x)
+            en_orden(d, salida)
+        caso Hoja:
+            regresa
+
+función si_o_no(b: Booleano) -> Texto:
+    coincidir b:
+        caso verdadero:
+            regresa "sí"
+        caso falso:
+            regresa "no"
+
+función saludo(idioma: Texto) -> Texto:
+    coincidir idioma.minúsculas():
+        caso "es":
+            regresa "hola"
+        caso "en":
+            regresa "hello"
+        caso _:
+            regresa "?"
+
+función principal2():
+    arbol = Arbol.Hoja
+    para v en [5, 2, 8, 1, 9, 3]:
+        arbol = insertar(arbol, v)
+    ordenados = Lista[Entero]()
+    en_orden(arbol, ordenados)
+    imprimir(ordenados)
+    imprimir(insertar(Arbol.Hoja, 7))
+    imprimir(si_o_no(1 < 2), si_o_no(falso), saludo("ES"), saludo("fr"))
+    resultados: Lista[Resultado[Entero, Texto]] = [ok(1), error("mal")]
+    para r en resultados:
+        imprimir(r.es_ok(), r.valor_o(-1))

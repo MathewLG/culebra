@@ -1,0 +1,6 @@
+error: este caso nunca se alcanza
+ --> tests/errores/caso_inalcanzable.clb:6:9
+  |
+6 |         caso 3:
+  |         ^
+  = ayuda: el caso _ de la línea 4 ya cubre todo; ponlo al final

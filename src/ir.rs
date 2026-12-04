@@ -17,6 +17,10 @@ pub enum Tipo {
     Lista(Box<Tipo>),
     /// Una `estructura` definida en el programa, por su nombre.
     Estructura(String),
+    /// Una `enumeración` definida en el programa, por su nombre.
+    Enumeracion(String),
+    Opcion(Box<Tipo>),
+    Resultado(Box<Tipo>, Box<Tipo>),
 }
 
 impl Tipo {
@@ -28,7 +32,11 @@ impl Tipo {
             Tipo::Booleano => "Booleano".to_string(),
             Tipo::Nada => "Nada".to_string(),
             Tipo::Lista(elemento) => format!("Lista[{}]", elemento.nombre()),
-            Tipo::Estructura(nombre) => nombre.clone(),
+            Tipo::Estructura(nombre) | Tipo::Enumeracion(nombre) => nombre.clone(),
+            Tipo::Opcion(valor) => format!("Opción[{}]", valor.nombre()),
+            Tipo::Resultado(valor, error) => {
+                format!("Resultado[{}, {}]", valor.nombre(), error.nombre())
+            }
         }
     }
 
@@ -48,6 +56,7 @@ impl Tipo {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Programa {
     pub estructuras: Vec<Estructura>,
+    pub enumeraciones: Vec<Enumeracion>,
     pub funciones: Vec<Funcion>,
 }
 
@@ -55,6 +64,27 @@ pub struct Programa {
 pub struct Estructura {
     pub nombre: String,
     pub campos: Vec<(String, Tipo)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Enumeracion {
+    pub nombre: String,
+    /// Cada variante con sus campos (vacíos si no lleva datos).
+    pub variantes: Vec<(String, Vec<(String, Tipo)>)>,
+}
+
+/// Un caso de `coincidir`, ya revisado.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Patron {
+    Comodin,
+    Literal(Expresion),
+    /// Una variante de una enumeración, o `algo`/`nada` de una `Opción`, o `ok`/`error` de
+    /// un `Resultado`. Cada enlace es la variable (con su tipo) que recibe un dato, o `None`
+    /// si el dato se ignora.
+    Variante {
+        variante: String,
+        enlaces: Vec<Option<(String, Tipo)>>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -123,6 +153,10 @@ pub enum FormaSentencia {
     Regresa(Option<Expresion>),
     Romper,
     Continuar,
+    Coincidir {
+        valor: Expresion,
+        casos: Vec<(Patron, Vec<Sentencia>)>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -163,7 +197,20 @@ pub enum FormaExpresion {
         objeto: Box<Expresion>,
         indice: Box<Expresion>,
     },
-    /// Un método integrado de `Lista` o `Texto`, por su nombre sin acentos.
+    /// `nada`, `algo(x)`, `ok(x)` y `error(x)`; el tipo de la expresión dice el resto.
+    Nada,
+    Algo(Box<Expresion>),
+    Ok(Box<Expresion>),
+    Error(Box<Expresion>),
+    /// Una variante de una enumeración, con sus campos en el orden escrito.
+    Variante {
+        enumeracion: String,
+        variante: String,
+        campos: Vec<(String, Expresion)>,
+    },
+    /// `valor?`
+    Probar(Box<Expresion>),
+    /// Un método integrado de `Lista`, `Texto`, `Opción` o `Resultado`, por su nombre sin acentos.
     Metodo {
         objeto: Box<Expresion>,
         metodo: String,

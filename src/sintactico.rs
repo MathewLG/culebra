@@ -1,8 +1,10 @@
 //! Análisis sintáctico: convierte los tokens en el árbol del programa.
 //!
 //! ```text
-//! programa   = { función | estructura }
+//! programa   = { función | estructura | enumeración }
 //! estructura = "estructura" NOMBRE ":" NuevaLinea Indentar { NOMBRE ":" TIPO NuevaLinea } Desindentar
+//! enumeración = "enumeración" NOMBRE ":" NuevaLinea Indentar { variante NuevaLinea } Desindentar
+//! variante   = NOMBRE [ "(" parámetro { "," parámetro } ")" ]
 //! función    = "función" NOMBRE "(" [ parámetro { "," parámetro } ] ")" [ "->" TIPO ] ":" bloque
 //! parámetro  = NOMBRE ":" TIPO
 //! TIPO       = NOMBRE [ "[" TIPO { "," TIPO } "]" ]
@@ -12,18 +14,21 @@
 //!            | "para" NOMBRE "en" expresión ":" bloque
 //!            | "regresa" [ expresión ] NuevaLinea
 //!            | "romper" NuevaLinea | "continuar" NuevaLinea
+//!            | "coincidir" expresión ":" NuevaLinea Indentar { "caso" patrón ":" bloque } Desindentar
+//!            | NOMBRE ":" TIPO "=" expresión NuevaLinea
 //!            | destino ( "=" | "+=" | "-=" | "*=" | "/=" | "//=" | "%=" ) expresión NuevaLinea
 //!            | expresión NuevaLinea
 //! destino    = NOMBRE | expresión "[" expresión "]" | expresión "." NOMBRE
+//! patrón     = "_" | "nada" | literal | NOMBRE [ "." NOMBRE ] [ "(" enlace { "," enlace } ")" ]
 //! ```
 //!
 //! Las expresiones siguen esta precedencia, de menor a mayor: `o`, `y`, `no`, comparaciones
 //! (incluidas `en` y `no en`), `+ -`, `* / // %`, el signo `-`, y por último los valores con
-//! sus sufijos: llamadas, `.campo`, `.método(...)` e índices `[i]`.
+//! sus sufijos: llamadas, `.campo`, `.método(...)`, índices `[i]` y `?`.
 
 use crate::ast::{
-    Argumento, Destino, Estructura, Expresion, Funcion, OperadorBinario, OperadorUnario, Parametro,
-    ParteTexto, Programa, Sentencia, TipoEscrito,
+    Argumento, Caso, Destino, Enumeracion, Estructura, Expresion, Funcion, OperadorBinario,
+    OperadorUnario, Parametro, ParteTexto, Patron, Programa, Sentencia, TipoEscrito, Variante,
 };
 use crate::error::{Error, Posicion};
 use crate::lexico::{self, Tipo, Token};
@@ -42,12 +47,14 @@ impl Analizador<'_> {
     fn programa(&mut self) -> Result<Programa, Error> {
         let mut funciones = Vec::new();
         let mut estructuras = Vec::new();
+        let mut enumeraciones = Vec::new();
         loop {
             match self.ver().tipo {
                 Tipo::Fin => break,
                 Tipo::NuevaLinea => self.avanzar(),
                 Tipo::Funcion => funciones.push(self.funcion()?),
                 Tipo::Estructura => estructuras.push(self.estructura()?),
+                Tipo::Enumeracion => enumeraciones.push(self.enumeracion()?),
                 _ => {
                     return Err(Error::nuevo(
                         format!("esperaba una función y encontré {}", describir(&self.ver().tipo)),
@@ -59,7 +66,55 @@ impl Analizador<'_> {
         }
         Ok(Programa {
             estructuras,
+            enumeraciones,
             funciones,
+        })
+    }
+
+    fn enumeracion(&mut self) -> Result<Enumeracion, Error> {
+        let posicion = self.ver().posicion;
+        self.esperar(Tipo::Enumeracion, "la palabra enumeración")?;
+        let nombre = self.nombre("el nombre de la enumeración")?;
+        self.esperar(Tipo::DosPuntos, "':' después del nombre de la enumeración")?;
+        self.esperar(Tipo::NuevaLinea, "un salto de línea después de ':'")?;
+        if self.ver().tipo != Tipo::Indentar {
+            return Err(Error::nuevo(
+                format!("la enumeración '{nombre}' no tiene variantes"),
+                self.ver().posicion,
+            )
+            .con_ayuda(
+                "escribe cada variante en su propia línea, con sangría: Circulo(radio: Decimal)",
+            ));
+        }
+        self.avanzar();
+        let mut variantes = Vec::new();
+        while !matches!(self.ver().tipo, Tipo::Desindentar | Tipo::Fin) {
+            let posicion = self.ver().posicion;
+            let nombre = self.nombre("el nombre de una variante")?;
+            let mut campos = Vec::new();
+            if self.ver().tipo == Tipo::ParenIzq {
+                self.avanzar();
+                while self.ver().tipo != Tipo::ParenDer {
+                    campos.push(self.parametro("campo")?);
+                    if self.ver().tipo != Tipo::Coma {
+                        break;
+                    }
+                    self.avanzar();
+                }
+                self.esperar(Tipo::ParenDer, "')' para cerrar los datos de la variante")?;
+            }
+            self.esperar(Tipo::NuevaLinea, "el fin de la línea de la variante")?;
+            variantes.push(Variante {
+                nombre,
+                campos,
+                posicion,
+            });
+        }
+        self.esperar(Tipo::Desindentar, "el fin de la enumeración")?;
+        Ok(Enumeracion {
+            nombre,
+            variantes,
+            posicion,
         })
     }
 
@@ -258,6 +313,33 @@ impl Analizador<'_> {
                 self.fin_de_linea()?;
                 Ok(Sentencia::Continuar(posicion))
             }
+            Tipo::Coincidir => self.coincidir(),
+            Tipo::Caso => Err(
+                Error::nuevo("este caso no está dentro de un coincidir", posicion)
+                    .con_ayuda("los casos van con sangría debajo de coincidir valor:"),
+            ),
+            Tipo::Identificador(nombre) if self.ver_siguiente().tipo == Tipo::DosPuntos => {
+                self.avanzar();
+                self.avanzar();
+                let tipo = self.tipo_escrito()?;
+                if self.ver().tipo != Tipo::Asignar {
+                    return Err(Error::nuevo(
+                        format!("esperaba '=' y el valor inicial de '{nombre}'"),
+                        self.ver().posicion,
+                    )
+                    .con_ayuda(format!("por ejemplo: {nombre}: {} = ...", tipo.nombre)));
+                }
+                self.avanzar();
+                let valor = self.expresion()?;
+                self.fin_de_linea()?;
+                Ok(Sentencia::Asignacion {
+                    destino: Box::new(Destino::Variable(nombre)),
+                    tipo: Some(tipo),
+                    operador: None,
+                    valor,
+                    posicion,
+                })
+            }
             _ => {
                 let expresion = self.expresion()?;
                 let operador = match self.ver().tipo {
@@ -280,12 +362,104 @@ impl Analizador<'_> {
                 let valor = self.expresion()?;
                 self.fin_de_linea()?;
                 Ok(Sentencia::Asignacion {
-                    destino,
+                    destino: Box::new(destino),
+                    tipo: None,
                     operador,
                     valor,
                     posicion,
                 })
             }
+        }
+    }
+
+    fn coincidir(&mut self) -> Result<Sentencia, Error> {
+        let posicion = self.ver().posicion;
+        self.esperar(Tipo::Coincidir, "la palabra coincidir")?;
+        let valor = self.expresion()?;
+        self.esperar(Tipo::DosPuntos, "':' al final del coincidir")?;
+        self.esperar(Tipo::NuevaLinea, "un salto de línea después de ':'")?;
+        if self.ver().tipo != Tipo::Indentar {
+            return Err(
+                Error::nuevo("el coincidir no tiene casos", self.ver().posicion)
+                    .con_ayuda("escribe cada caso con sangría: caso valor:"),
+            );
+        }
+        self.avanzar();
+        let mut casos = Vec::new();
+        while !matches!(self.ver().tipo, Tipo::Desindentar | Tipo::Fin) {
+            let posicion = self.ver().posicion;
+            if self.ver().tipo != Tipo::Caso {
+                return Err(Error::nuevo(
+                    format!(
+                        "dentro de un coincidir solo van casos, y encontré {}",
+                        describir(&self.ver().tipo)
+                    ),
+                    posicion,
+                )
+                .con_ayuda("cada opción empieza con caso, por ejemplo: caso 1:"));
+            }
+            self.avanzar();
+            let patron = self.patron()?;
+            self.esperar(Tipo::DosPuntos, "':' al final del caso")?;
+            let cuerpo = self.bloque("el caso")?;
+            casos.push(Caso {
+                patron,
+                cuerpo,
+                posicion,
+            });
+        }
+        self.esperar(Tipo::Desindentar, "el fin del coincidir")?;
+        Ok(Sentencia::Coincidir {
+            valor,
+            casos,
+            posicion,
+        })
+    }
+
+    fn patron(&mut self) -> Result<Patron, Error> {
+        let token = self.ver().clone();
+        match token.tipo {
+            Tipo::Nada => {
+                self.avanzar();
+                Ok(Patron::Nada)
+            }
+            Tipo::Identificador(nombre) if nombre == "_" => {
+                self.avanzar();
+                Ok(Patron::Comodin)
+            }
+            Tipo::Identificador(mut nombre) => {
+                self.avanzar();
+                // `caso Forma.Circulo(r):` se acepta igual que `caso Circulo(r):`.
+                if self.ver().tipo == Tipo::Punto {
+                    self.avanzar();
+                    nombre = self.nombre("el nombre de la variante")?;
+                }
+                let mut enlaces = Vec::new();
+                if self.ver().tipo == Tipo::ParenIzq {
+                    self.avanzar();
+                    while self.ver().tipo != Tipo::ParenDer {
+                        let enlace = self.nombre("un nombre o _ para cada dato del caso")?;
+                        enlaces.push((enlace != "_").then_some(enlace));
+                        if self.ver().tipo != Tipo::Coma {
+                            break;
+                        }
+                        self.avanzar();
+                    }
+                    self.esperar(Tipo::ParenDer, "')' para cerrar los datos del caso")?;
+                }
+                Ok(Patron::Variante { nombre, enlaces })
+            }
+            Tipo::Entero(_)
+            | Tipo::Decimal(_)
+            | Tipo::Texto(_)
+            | Tipo::Verdadero
+            | Tipo::Falso
+            | Tipo::Menos => Ok(Patron::Literal(self.signo()?)),
+            otro => Err(Error::nuevo(
+                format!("esperaba un caso y encontré {}", describir(&otro)),
+                token.posicion,
+            )
+            .con_ayuda("un caso puede ser un valor (caso 1:), una variante (caso Circulo(r):) o _ para todo lo demás")),
         }
     }
 
@@ -471,6 +645,14 @@ impl Analizador<'_> {
                         posicion,
                     };
                 }
+                Tipo::Pregunta => {
+                    let posicion = self.ver().posicion;
+                    self.avanzar();
+                    expresion = Expresion::Probar {
+                        valor: Box::new(expresion),
+                        posicion,
+                    };
+                }
                 _ => return Ok(expresion),
             }
         }
@@ -517,6 +699,10 @@ impl Analizador<'_> {
             Tipo::Decimal(valor) => {
                 self.avanzar();
                 Ok(Expresion::Decimal { valor, posicion })
+            }
+            Tipo::Nada => {
+                self.avanzar();
+                Ok(Expresion::Nada { posicion })
             }
             Tipo::Verdadero | Tipo::Falso => {
                 self.avanzar();
@@ -738,6 +924,10 @@ fn palabra_reservada(tipo: &Tipo) -> bool {
             | Tipo::Romper
             | Tipo::Continuar
             | Tipo::Estructura
+            | Tipo::Enumeracion
+            | Tipo::Coincidir
+            | Tipo::Caso
+            | Tipo::Nada
             | Tipo::Verdadero
             | Tipo::Falso
             | Tipo::Y
@@ -761,6 +951,10 @@ fn describir(tipo: &Tipo) -> String {
         Tipo::Romper => "la palabra romper",
         Tipo::Continuar => "la palabra continuar",
         Tipo::Estructura => "la palabra estructura",
+        Tipo::Enumeracion => "la palabra enumeración",
+        Tipo::Coincidir => "la palabra coincidir",
+        Tipo::Caso => "la palabra caso",
+        Tipo::Nada => "la palabra nada",
         Tipo::Verdadero => "la palabra verdadero",
         Tipo::Falso => "la palabra falso",
         Tipo::Y => "la palabra y",
@@ -772,6 +966,7 @@ fn describir(tipo: &Tipo) -> String {
         Tipo::CorcheteIzq => "'['",
         Tipo::CorcheteDer => "']'",
         Tipo::Punto => "'.'",
+        Tipo::Pregunta => "'?'",
         Tipo::DosPuntos => "':'",
         Tipo::Coma => "','",
         Tipo::Flecha => "'->'",
@@ -926,17 +1121,18 @@ mod pruebas {
     fn asignar_a_elementos_y_campos() {
         let programa = programa("función principal():\n    l[0] += 1\n    p.x = 2\n").unwrap();
         let cuerpo = &programa.funciones[0].cuerpo;
-        assert!(matches!(
-            &cuerpo[0],
-            Sentencia::Asignacion {
-                destino: Destino::Indice { .. },
-                operador: Some(OperadorBinario::Suma),
-                ..
-            }
-        ));
-        assert!(
-            matches!(&cuerpo[1], Sentencia::Asignacion { destino: Destino::Campo { campo, .. }, .. } if campo == "x")
-        );
+        let Sentencia::Asignacion {
+            destino, operador, ..
+        } = &cuerpo[0]
+        else {
+            panic!("esperaba una asignación");
+        };
+        assert!(matches!(destino.as_ref(), Destino::Indice { .. }));
+        assert_eq!(*operador, Some(OperadorBinario::Suma));
+        let Sentencia::Asignacion { destino, .. } = &cuerpo[1] else {
+            panic!("esperaba una asignación");
+        };
+        assert!(matches!(destino.as_ref(), Destino::Campo { campo, .. } if campo == "x"));
     }
 
     #[test]
