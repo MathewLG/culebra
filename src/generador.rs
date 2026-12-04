@@ -17,11 +17,13 @@ use std::fmt::Write;
 
 use crate::ast::{OperadorBinario, OperadorUnario};
 use crate::ir::{
-    Enumeracion, Estructura, Expresion, FormaExpresion, FormaSentencia, Funcion, Parte, Patron,
-    Programa, Sentencia, Tipo,
+    Enumeracion, Estructura, Expresion, FormaExpresion, FormaSentencia, Fuente, Funcion, Parte,
+    Patron, Programa, Sentencia, Tipo,
 };
 
 const APOYO: &str = r#"use std::cell::RefCell;
+use std::collections::HashMap;
+use std::hash::Hash;
 use std::rc::Rc;
 
 fn culebra_falla(mensaje: &str) -> ! {
@@ -251,6 +253,205 @@ fn culebra_resultado_o<T, E>(resultado: Result<T, E>, otro: T) -> T {
 }
 
 type CulebraLista<T> = Rc<RefCell<Vec<T>>>;
+
+/// Un diccionario que recuerda el orden en que se agregaron las claves, como en Python.
+struct CulebraDicc<K, V> {
+    pares: Vec<(K, V)>,
+    indice: HashMap<K, usize>,
+}
+
+type CulebraDiccionario<K, V> = Rc<RefCell<CulebraDicc<K, V>>>;
+
+impl<K: Eq + Hash + Clone, V> CulebraDicc<K, V> {
+    fn poner(&mut self, clave: K, valor: V) {
+        match self.indice.get(&clave) {
+            Some(&posicion) => self.pares[posicion].1 = valor,
+            None => {
+                self.indice.insert(clave.clone(), self.pares.len());
+                self.pares.push((clave, valor));
+            }
+        }
+    }
+
+    fn obtener(&self, clave: &K) -> Option<&V> {
+        self.indice.get(clave).map(|&posicion| &self.pares[posicion].1)
+    }
+
+    fn quitar(&mut self, clave: &K) -> Option<V> {
+        let posicion = self.indice.remove(clave)?;
+        let (_, valor) = self.pares.remove(posicion);
+        for otra in self.indice.values_mut() {
+            if *otra > posicion {
+                *otra -= 1;
+            }
+        }
+        Some(valor)
+    }
+}
+
+/// Como en Python, dos diccionarios son iguales si tienen las mismas claves con los mismos
+/// valores, sin importar el orden.
+impl<K: Eq + Hash + Clone, V: PartialEq> PartialEq for CulebraDicc<K, V> {
+    fn eq(&self, otro: &Self) -> bool {
+        self.pares.len() == otro.pares.len()
+            && self.pares.iter().all(|(clave, valor)| otro.obtener(clave) == Some(valor))
+    }
+}
+
+impl<K: CulebraMostrar, V: CulebraMostrar> CulebraMostrar for CulebraDiccionario<K, V> {
+    fn mostrar(&self) -> String {
+        let partes: Vec<String> = self
+            .borrow()
+            .pares
+            .iter()
+            .map(|(clave, valor)| format!("{}: {}", clave.repr(), valor.repr()))
+            .collect();
+        format!("{{{}}}", partes.join(", "))
+    }
+}
+
+fn culebra_diccionario<K: Eq + Hash + Clone, V>(pares: Vec<(K, V)>) -> CulebraDiccionario<K, V> {
+    let mut diccionario = CulebraDicc { pares: Vec::new(), indice: HashMap::new() };
+    for (clave, valor) in pares {
+        diccionario.poner(clave, valor);
+    }
+    Rc::new(RefCell::new(diccionario))
+}
+
+fn culebra_dicc_leer<K: Eq + Hash + Clone + CulebraMostrar, V: Clone>(
+    diccionario: &CulebraDiccionario<K, V>,
+    clave: K,
+) -> V {
+    match diccionario.borrow().obtener(&clave) {
+        Some(valor) => valor.clone(),
+        None => culebra_falla(&format!("la clave {} no está en el diccionario", clave.repr())),
+    }
+}
+
+fn culebra_dicc_poner<K: Eq + Hash + Clone, V>(diccionario: &CulebraDiccionario<K, V>, clave: K, valor: V) {
+    diccionario.borrow_mut().poner(clave, valor);
+}
+
+fn culebra_dicc_tiene<K: Eq + Hash + Clone, V>(clave: &K, diccionario: &CulebraDiccionario<K, V>) -> bool {
+    diccionario.borrow().indice.contains_key(clave)
+}
+
+fn culebra_dicc_largo<K, V>(diccionario: &CulebraDiccionario<K, V>) -> i64 {
+    diccionario.borrow().pares.len() as i64
+}
+
+fn culebra_dicc_obtener<K: Eq + Hash + Clone, V: Clone>(
+    diccionario: &CulebraDiccionario<K, V>,
+    clave: &K,
+) -> Option<V> {
+    diccionario.borrow().obtener(clave).cloned()
+}
+
+fn culebra_dicc_obtener_o<K: Eq + Hash + Clone, V: Clone>(
+    diccionario: &CulebraDiccionario<K, V>,
+    clave: &K,
+    otro: V,
+) -> V {
+    diccionario.borrow().obtener(clave).cloned().unwrap_or(otro)
+}
+
+fn culebra_dicc_claves<K: Clone, V>(diccionario: &CulebraDiccionario<K, V>) -> CulebraLista<K> {
+    culebra_lista(diccionario.borrow().pares.iter().map(|(clave, _)| clave.clone()).collect())
+}
+
+fn culebra_dicc_valores<K, V: Clone>(diccionario: &CulebraDiccionario<K, V>) -> CulebraLista<V> {
+    culebra_lista(diccionario.borrow().pares.iter().map(|(_, valor)| valor.clone()).collect())
+}
+
+fn culebra_dicc_quitar<K: Eq + Hash + Clone + CulebraMostrar, V>(
+    diccionario: &CulebraDiccionario<K, V>,
+    clave: &K,
+) -> V {
+    let quitado = diccionario.borrow_mut().quitar(clave);
+    quitado.unwrap_or_else(|| culebra_falla(&format!("la clave {} no está en el diccionario", clave.repr())))
+}
+
+fn culebra_dicc_limpiar<K, V>(diccionario: &CulebraDiccionario<K, V>) {
+    let mut diccionario = diccionario.borrow_mut();
+    diccionario.pares.clear();
+    diccionario.indice.clear();
+}
+
+fn culebra_dicc_copiar<K: Eq + Hash + Clone, V: Clone>(
+    diccionario: &CulebraDiccionario<K, V>,
+) -> CulebraDiccionario<K, V> {
+    culebra_diccionario(diccionario.borrow().pares.clone())
+}
+
+/// El siguiente par al recorrer el diccionario, o `None` al terminar. Como Python, falla
+/// si el diccionario cambió de tamaño desde que empezó el recorrido.
+fn culebra_dicc_siguiente<K: Clone, V: Clone>(
+    diccionario: &CulebraDiccionario<K, V>,
+    i: usize,
+    largo: usize,
+) -> Option<(K, V)> {
+    let diccionario = diccionario.borrow();
+    if diccionario.pares.len() != largo {
+        culebra_falla("el diccionario cambió de tamaño mientras se recorría");
+    }
+    diccionario.pares.get(i).cloned()
+}
+
+/// Los números de `rango(inicio, fin, paso)`, para una comprensión.
+fn culebra_rango(inicio: i64, fin: i64, paso: i64) -> Vec<i64> {
+    if paso == 0 {
+        culebra_falla("el paso de rango no puede ser cero");
+    }
+    let mut numeros = Vec::new();
+    let mut actual = inicio;
+    while (paso > 0 && actual < fin) || (paso < 0 && actual > fin) {
+        numeros.push(actual);
+        actual = match actual.checked_add(paso) {
+            Some(siguiente) => siguiente,
+            None => break,
+        };
+    }
+    numeros
+}
+
+/// Ordena con claves ya calculadas. El orden es estable, también al ordenar de mayor a
+/// menor, igual que `sort(key=..., reverse=True)` en Python.
+fn culebra_reordenar<T, K: PartialOrd>(lista: &CulebraLista<T>, elementos: Vec<T>, claves: Vec<K>, descendente: bool) {
+    let mut pares: Vec<(K, T)> = claves.into_iter().zip(elementos).collect();
+    pares.sort_by(|a, b| {
+        let orden = a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal);
+        if descendente { orden.reverse() } else { orden }
+    });
+    *lista.borrow_mut() = pares.into_iter().map(|(_, elemento)| elemento).collect();
+}
+
+/// Los primeros `n` elementos, como `lista[:n]` en Python.
+fn culebra_tomar<T: Clone>(lista: &CulebraLista<T>, n: i64) -> CulebraLista<T> {
+    let elementos = lista.borrow();
+    let largo = elementos.len() as i64;
+    let fin = if n < 0 { (largo + n).max(0) } else { n.min(largo) };
+    culebra_lista(elementos[..fin as usize].to_vec())
+}
+
+fn culebra_archivo_leer(ruta: &str) -> Rc<str> {
+    match std::fs::read_to_string(ruta) {
+        Ok(contenido) => Rc::from(contenido),
+        Err(error) => {
+            let motivo = match error.kind() {
+                std::io::ErrorKind::NotFound => "no existe".to_string(),
+                std::io::ErrorKind::PermissionDenied => "no tengo permiso para leerlo".to_string(),
+                std::io::ErrorKind::InvalidData => "no es texto UTF-8".to_string(),
+                _ => error.to_string(),
+            };
+            culebra_falla(&format!("no pude leer el archivo '{ruta}': {motivo}"))
+        }
+    }
+}
+
+fn culebra_archivo_lineas(ruta: &str) -> CulebraLista<Rc<str>> {
+    let contenido = culebra_archivo_leer(ruta);
+    culebra_lista(contenido.lines().map(Rc::from).collect())
+}
 
 fn culebra_lista<T>(elementos: Vec<T>) -> CulebraLista<T> {
     Rc::new(RefCell::new(elementos))
@@ -629,6 +830,28 @@ impl Generador {
                 objeto,
                 indice,
                 valor,
+            } if matches!(objeto.tipo, Tipo::Diccionario(..)) => {
+                let texto = if usa_actual(valor) {
+                    format!(
+                        "{{ let culebra_objeto = {}; let culebra_i = {}; let culebra_actual = culebra_dicc_leer(&culebra_objeto, culebra_i.clone()); let culebra_valor = {}; culebra_dicc_poner(&culebra_objeto, culebra_i, culebra_valor); }}",
+                        expresion_rust(objeto),
+                        expresion_rust(indice),
+                        expresion_rust(valor)
+                    )
+                } else {
+                    format!(
+                        "{{ let culebra_valor = {}; culebra_dicc_poner(&{}, {}, culebra_valor); }}",
+                        expresion_rust(valor),
+                        expresion_rust(objeto),
+                        expresion_rust(indice)
+                    )
+                };
+                self.linea(nivel, &texto);
+            }
+            FormaSentencia::AsignarIndice {
+                objeto,
+                indice,
+                valor,
             } => {
                 // Python evalúa `a[i] = v` empezando por `v`, y `a[i] += v` empezando por `a[i]`.
                 let texto = if usa_actual(valor) {
@@ -698,10 +921,17 @@ impl Generador {
                 self.para(&variable(nombre), inicio, fin, paso.as_ref(), cuerpo, nivel);
             }
             FormaSentencia::ParaEn {
-                variable: nombre,
+                variables,
                 coleccion,
                 cuerpo,
-            } => self.para_en(&variable(nombre), coleccion, cuerpo, nivel),
+            } => {
+                let n = self.contador;
+                self.contador += 1;
+                let (apertura, cierre) = recorrido(variables, coleccion, n);
+                self.linea(nivel, &apertura);
+                self.bloque(cuerpo, nivel + 1);
+                self.linea(nivel, &cierre);
+            }
             FormaSentencia::Regresa(Some(valor)) => {
                 let texto = format!("return {};", expresion_rust(valor));
                 self.linea(nivel, &texto);
@@ -890,42 +1120,37 @@ impl Generador {
             _ => "_".to_string(),
         }
     }
+}
 
-    /// Recorre una lista por índice, revisando el largo en cada vuelta como Python, para que
-    /// el cuerpo pueda cambiar la lista sin que haya un préstamo abierto.
-    fn para_en(&mut self, nombre: &str, coleccion: &Expresion, cuerpo: &[Sentencia], nivel: usize) {
-        if coleccion.tipo == Tipo::Texto {
-            let texto = format!(
-                "for mut {nombre} in culebra_letras(&{}) {{",
-                expresion_rust(coleccion)
-            );
-            self.linea(nivel, &texto);
-            self.bloque(cuerpo, nivel + 1);
-            self.linea(nivel, "}");
-            return;
+/// El código que abre y cierra un recorrido de `para` (o de una comprensión) sobre una
+/// colección. Una lista se recorre por índice, revisando el largo en cada vuelta como
+/// Python, para que el cuerpo pueda cambiarla sin que haya un préstamo abierto.
+fn recorrido(variables: &[String], coleccion: &Expresion, n: usize) -> (String, String) {
+    let valor = expresion_rust(coleccion);
+    let primera = variable(&variables[0]);
+    match &coleccion.tipo {
+        Tipo::Texto => (
+            format!("for mut {primera} in culebra_letras(&{valor}) {{"),
+            "}".to_string(),
+        ),
+        Tipo::Diccionario(..) => {
+            let segunda = variables
+                .get(1)
+                .map(|v| format!(" let mut {} = culebra_valor_{n};", variable(v)))
+                .unwrap_or_default();
+            (
+                format!(
+                    "{{ let culebra_dicc_{n} = {valor}; let culebra_largo_{n} = culebra_dicc_largo(&culebra_dicc_{n}) as usize; let mut culebra_i_{n}: usize = 0; while let Some((culebra_clave_{n}, culebra_valor_{n})) = culebra_dicc_siguiente(&culebra_dicc_{n}, culebra_i_{n}, culebra_largo_{n}) {{ culebra_i_{n} += 1; let mut {primera} = culebra_clave_{n};{segunda}"
+                ),
+                "} }".to_string(),
+            )
         }
-        let n = self.contador;
-        self.contador += 1;
-        let (lista_v, indice_v) = (format!("culebra_lista_{n}"), format!("culebra_i_{n}"));
-        let dentro = nivel + 1;
-        self.linea(nivel, "{");
-        self.linea(
-            dentro,
-            &format!("let {lista_v} = {};", expresion_rust(coleccion)),
-        );
-        self.linea(dentro, &format!("let mut {indice_v}: i64 = 0;"));
-        self.linea(
-            dentro,
-            &format!("while {indice_v} < culebra_largo(&{lista_v}) {{"),
-        );
-        self.linea(
-            dentro + 1,
-            &format!("let mut {nombre} = culebra_indice(&{lista_v}, {indice_v});"),
-        );
-        self.linea(dentro + 1, &format!("{indice_v} += 1;"));
-        self.bloque(cuerpo, dentro + 1);
-        self.linea(dentro, "}");
-        self.linea(nivel, "}");
+        _ => (
+            format!(
+                "{{ let culebra_lista_{n} = {valor}; let mut culebra_i_{n}: i64 = 0; while culebra_i_{n} < culebra_largo(&culebra_lista_{n}) {{ let mut {primera} = culebra_indice(&culebra_lista_{n}, culebra_i_{n}); culebra_i_{n} += 1;"
+            ),
+            "} }".to_string(),
+        ),
     }
 }
 
@@ -951,6 +1176,13 @@ fn tipo_rust(tipo: &Tipo) -> String {
         Tipo::Resultado(valor, error) => {
             format!("Result<{}, {}>", tipo_rust(valor), tipo_rust(error))
         }
+        Tipo::Diccionario(clave, valor) => {
+            format!(
+                "CulebraDiccionario<{}, {}>",
+                tipo_rust(clave),
+                tipo_rust(valor)
+            )
+        }
     }
 }
 
@@ -975,6 +1207,10 @@ fn variable(nombre: &str) -> String {
         || nombre == "Rc"
         || nombre == "RefCell"
         || nombre == "CulebraLista"
+        || nombre == "CulebraDicc"
+        || nombre == "CulebraDiccionario"
+        || nombre == "HashMap"
+        || nombre == "Hash"
         || nombre == "CulebraMostrar"
         || matches!(nombre, "Some" | "None" | "Ok" | "Err" | "Option" | "Result")
     {
@@ -1067,6 +1303,15 @@ fn expresion_rust(expresion: &Expresion) -> String {
             expresion_rust(objeto),
             variable(campo)
         ),
+        FormaExpresion::Indice { objeto, indice }
+            if matches!(objeto.tipo, Tipo::Diccionario(..)) =>
+        {
+            format!(
+                "culebra_dicc_leer(&{}, {})",
+                expresion_rust(objeto),
+                expresion_rust(indice)
+            )
+        }
         FormaExpresion::Indice { objeto, indice } if objeto.tipo == Tipo::Texto => format!(
             "culebra_letra(&{}, {})",
             expresion_rust(objeto),
@@ -1135,7 +1380,81 @@ fn expresion_rust(expresion: &Expresion) -> String {
         FormaExpresion::Longitud(valor) if valor.tipo == Tipo::Texto => {
             format!("(({}).chars().count() as i64)", expresion_rust(valor))
         }
+        FormaExpresion::Longitud(valor) if matches!(valor.tipo, Tipo::Diccionario(..)) => {
+            format!("culebra_dicc_largo(&{})", expresion_rust(valor))
+        }
         FormaExpresion::Longitud(valor) => format!("culebra_largo(&{})", expresion_rust(valor)),
+        FormaExpresion::Diccionario(pares) => {
+            let Tipo::Diccionario(clave, valor) = &expresion.tipo else {
+                unreachable!("un diccionario siempre tiene tipo Diccionario");
+            };
+            let pares: Vec<String> = pares
+                .iter()
+                .map(|(c, v)| format!("({}, {})", expresion_rust(c), expresion_rust(v)))
+                .collect();
+            format!(
+                "culebra_diccionario::<{}, {}>(vec![{}])",
+                tipo_rust(clave),
+                tipo_rust(valor),
+                pares.join(", ")
+            )
+        }
+        FormaExpresion::Comprension {
+            elemento,
+            variables,
+            fuente,
+            condicion,
+        } => {
+            let (apertura, cierre) = match &**fuente {
+                Fuente::Coleccion(coleccion) => recorrido(variables, coleccion, 0),
+                Fuente::Rango { inicio, fin, paso } => {
+                    let numeros = match paso {
+                        None => format!("{}..{}", expresion_rust(inicio), expresion_rust(fin)),
+                        Some(paso) => format!(
+                            "culebra_rango({}, {}, {})",
+                            expresion_rust(inicio),
+                            expresion_rust(fin),
+                            expresion_rust(paso)
+                        ),
+                    };
+                    (
+                        format!("for mut {} in {numeros} {{", variable(&variables[0])),
+                        "}".to_string(),
+                    )
+                }
+            };
+            let agregar = format!("culebra_r.push({});", expresion_rust(elemento));
+            let cuerpo = match condicion {
+                Some(condicion) => format!("if {} {{ {agregar} }}", expresion_rust(condicion)),
+                None => agregar,
+            };
+            format!(
+                "{{ let mut culebra_r: Vec<{}> = Vec::new(); {apertura} {cuerpo} {cierre} culebra_lista(culebra_r) }}",
+                tipo_rust(&elemento.tipo)
+            )
+        }
+        FormaExpresion::Ordenar {
+            lista,
+            clave,
+            descendente,
+        } => {
+            let (parametro, cuerpo) = match clave {
+                Some((parametro, cuerpo)) => (variable(parametro), expresion_rust(cuerpo)),
+                None => ("culebra_x".to_string(), "culebra_x.clone()".to_string()),
+            };
+            format!(
+                "{{ let culebra_l = {}; let culebra_d = {}; let culebra_e = culebra_l.borrow().clone(); let mut culebra_k = Vec::new(); for {parametro} in culebra_e.iter() {{ let mut {parametro} = {parametro}.clone(); culebra_k.push({cuerpo}); }} culebra_reordenar(&culebra_l, culebra_e, culebra_k, culebra_d); }}",
+                expresion_rust(lista),
+                expresion_rust(descendente)
+            )
+        }
+        FormaExpresion::Archivo {
+            funcion,
+            argumentos,
+        } => format!(
+            "culebra_archivo_{funcion}(&{})",
+            expresion_rust(&argumentos[0])
+        ),
         FormaExpresion::Unaria { operador, operando } => {
             let operando_rust = expresion_rust(operando);
             match (operador, &operando.tipo) {
@@ -1167,6 +1486,20 @@ fn tipo_interno(tipo: &Tipo, indice: usize) -> String {
 fn metodo_rust(objeto: &Expresion, metodo: &str, argumentos: &[Expresion]) -> String {
     let objeto_rust = expresion_rust(objeto);
     let argumentos: Vec<String> = argumentos.iter().map(expresion_rust).collect();
+    match (&objeto.tipo, metodo, argumentos.as_slice()) {
+        (Tipo::Diccionario(..), "obtener", [clave]) => {
+            return format!("culebra_dicc_obtener(&{objeto_rust}, &{clave})");
+        }
+        (Tipo::Diccionario(..), "obtener", [clave, otro]) => {
+            return format!("culebra_dicc_obtener_o(&{objeto_rust}, &{clave}, {otro})");
+        }
+        (Tipo::Diccionario(..), "quitar", [clave]) => {
+            return format!("culebra_dicc_quitar(&{objeto_rust}, &{clave})");
+        }
+        (Tipo::Diccionario(..), otro, _) => return format!("culebra_dicc_{otro}(&{objeto_rust})"),
+        (Tipo::Lista(_), "tomar", [n]) => return format!("culebra_tomar(&{objeto_rust}, {n})"),
+        _ => {}
+    }
     match (&objeto.tipo, metodo) {
         (Tipo::Opcion(_), "es_algo") => return format!("({objeto_rust}).is_some()"),
         (Tipo::Opcion(_), "es_nada") => return format!("({objeto_rust}).is_none()"),
@@ -1233,6 +1566,8 @@ fn binaria_rust(operador: OperadorBinario, izquierda: &Expresion, derecha: &Expr
             let negar = if operador == O::NoEn { "!" } else { "" };
             if derecha.tipo == Tipo::Texto {
                 format!("{negar}culebra_texto_en(&{a}, &{b})")
+            } else if matches!(derecha.tipo, Tipo::Diccionario(..)) {
+                format!("{negar}culebra_dicc_tiene(&{a}, &{b})")
             } else {
                 format!("{negar}culebra_esta_en(&{a}, &{b})")
             }

@@ -23,6 +23,7 @@ pub enum Tipo {
     Coincidir,
     Caso,
     Nada,
+    Usar,
     Verdadero,
     Falso,
     Y,
@@ -38,6 +39,10 @@ pub enum Tipo {
     ParenDer,
     CorcheteIzq,
     CorcheteDer,
+    LlaveIzq,
+    LlaveDer,
+    FlechaDoble,
+    DobleDosPuntos,
     Punto,
     Pregunta,
     DosPuntos,
@@ -100,6 +105,7 @@ fn palabra_clave(palabra: &str) -> Option<Tipo> {
         "coincidir" => Tipo::Coincidir,
         "caso" => Tipo::Caso,
         "nada" => Tipo::Nada,
+        "usar" => Tipo::Usar,
         "verdadero" => Tipo::Verdadero,
         "falso" => Tipo::Falso,
         "y" => Tipo::Y,
@@ -118,12 +124,13 @@ struct Abierto {
 }
 
 fn sin_cerrar(abierto: &Abierto) -> Error {
-    if abierto.caracter == '(' {
-        Error::nuevo("este paréntesis nunca se cerró", abierto.posicion)
-            .con_ayuda("agrega el ')' que le corresponde")
-    } else {
-        Error::nuevo("este corchete nunca se cerró", abierto.posicion)
-            .con_ayuda("agrega el ']' que le corresponde")
+    match abierto.caracter {
+        '(' => Error::nuevo("este paréntesis nunca se cerró", abierto.posicion)
+            .con_ayuda("agrega el ')' que le corresponde"),
+        '[' => Error::nuevo("este corchete nunca se cerró", abierto.posicion)
+            .con_ayuda("agrega el ']' que le corresponde"),
+        _ => Error::nuevo("esta llave nunca se cerró", abierto.posicion)
+            .con_ayuda("agrega la '}' que le corresponde"),
     }
 }
 
@@ -290,6 +297,8 @@ fn analizar_linea(
             ('/', Some('/')) => Some((Tipo::EntreEntero, 2)),
             ('%', Some('=')) => Some((Tipo::ResiduoIgual, 2)),
             ('=', Some('=')) => Some((Tipo::Igual, 2)),
+            ('=', Some('>')) => Some((Tipo::FlechaDoble, 2)),
+            (':', Some(':')) => Some((Tipo::DobleDosPuntos, 2)),
             ('!', Some('=')) => Some((Tipo::Distinto, 2)),
             ('<', Some('=')) => Some((Tipo::MenorIgual, 2)),
             ('>', Some('=')) => Some((Tipo::MayorIgual, 2)),
@@ -315,27 +324,31 @@ fn analizar_linea(
         match c {
             ' ' | '\t' => i += 1,
             '#' => break,
-            '(' | '[' => {
+            '(' | '[' | '{' => {
                 parentesis.push(Abierto {
                     caracter: c,
                     posicion,
                 });
-                let tipo = if c == '(' {
-                    Tipo::ParenIzq
-                } else {
-                    Tipo::CorcheteIzq
+                let tipo = match c {
+                    '(' => Tipo::ParenIzq,
+                    '[' => Tipo::CorcheteIzq,
+                    _ => Tipo::LlaveIzq,
                 };
                 tokens.push(Token { tipo, posicion });
                 i += 1;
             }
-            ')' | ']' => {
-                let esperado = if c == ')' { '(' } else { '[' };
+            ')' | ']' | '}' => {
+                let esperado = match c {
+                    ')' => '(',
+                    ']' => '[',
+                    _ => '{',
+                };
                 match parentesis.pop() {
                     None => {
-                        let que = if c == ')' {
-                            "ningún paréntesis"
-                        } else {
-                            "ningún corchete"
+                        let que = match c {
+                            ')' => "ningún paréntesis",
+                            ']' => "ningún corchete",
+                            _ => "ninguna llave",
                         };
                         return Err(Error::nuevo(
                             format!("este '{c}' no cierra {que}"),
@@ -343,7 +356,11 @@ fn analizar_linea(
                         ));
                     }
                     Some(abierto) if abierto.caracter != esperado => {
-                        let cierre = if abierto.caracter == '(' { ')' } else { ']' };
+                        let cierre = match abierto.caracter {
+                            '(' => ')',
+                            '[' => ']',
+                            _ => '}',
+                        };
                         return Err(Error::nuevo(
                             format!(
                                 "este '{c}' no corresponde al '{}' de la columna {}",
@@ -355,10 +372,10 @@ fn analizar_linea(
                     }
                     Some(_) => {}
                 }
-                let tipo = if c == ')' {
-                    Tipo::ParenDer
-                } else {
-                    Tipo::CorcheteDer
+                let tipo = match c {
+                    ')' => Tipo::ParenDer,
+                    ']' => Tipo::CorcheteDer,
+                    _ => Tipo::LlaveDer,
                 };
                 tokens.push(Token { tipo, posicion });
                 i += 1;

@@ -1,0 +1,5 @@
+error: una función anónima solo se puede usar en ordenar(por = ...)
+ --> tests/errores/funcion_anonima_suelta.clb:2:13
+  |
+2 |     doble = x => x * 2
+  |             ^

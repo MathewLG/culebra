@@ -21,6 +21,7 @@ pub enum Tipo {
     Enumeracion(String),
     Opcion(Box<Tipo>),
     Resultado(Box<Tipo>, Box<Tipo>),
+    Diccionario(Box<Tipo>, Box<Tipo>),
 }
 
 impl Tipo {
@@ -36,6 +37,9 @@ impl Tipo {
             Tipo::Opcion(valor) => format!("Opción[{}]", valor.nombre()),
             Tipo::Resultado(valor, error) => {
                 format!("Resultado[{}, {}]", valor.nombre(), error.nombre())
+            }
+            Tipo::Diccionario(clave, valor) => {
+                format!("Diccionario[{}, {}]", clave.nombre(), valor.nombre())
             }
         }
     }
@@ -143,10 +147,11 @@ pub enum FormaSentencia {
         paso: Option<Expresion>,
         cuerpo: Vec<Sentencia>,
     },
-    /// `para variable en coleccion`, sobre una `Lista` o las letras de un `Texto`. Como en
-    /// Python, si el cuerpo agrega elementos a la lista, el ciclo también los recorre.
+    /// `para variable en coleccion`, sobre una `Lista`, las letras de un `Texto` o las
+    /// claves de un `Diccionario` (con dos variables, sus claves y valores). Como en Python,
+    /// si el cuerpo agrega elementos a una lista, el ciclo también los recorre.
     ParaEn {
-        variable: String,
+        variables: Vec<String>,
         coleccion: Expresion,
         cuerpo: Vec<Sentencia>,
     },
@@ -197,6 +202,26 @@ pub enum FormaExpresion {
         objeto: Box<Expresion>,
         indice: Box<Expresion>,
     },
+    /// `{clave: valor, ...}` o un diccionario vacío.
+    Diccionario(Vec<(Expresion, Expresion)>),
+    /// `[elemento para variables en fuente si condicion]`
+    Comprension {
+        elemento: Box<Expresion>,
+        variables: Vec<String>,
+        fuente: Box<Fuente>,
+        condicion: Option<Box<Expresion>>,
+    },
+    /// `lista.ordenar(por = x => clave, descendente = d)`
+    Ordenar {
+        lista: Box<Expresion>,
+        clave: Option<(String, Box<Expresion>)>,
+        descendente: Box<Expresion>,
+    },
+    /// Una función del módulo `archivo`, por su nombre sin acentos.
+    Archivo {
+        funcion: String,
+        argumentos: Vec<Expresion>,
+    },
     /// `nada`, `algo(x)`, `ok(x)` y `error(x)`; el tipo de la expresión dice el resto.
     Nada,
     Algo(Box<Expresion>),
@@ -233,6 +258,19 @@ pub enum FormaExpresion {
         operador: OperadorUnario,
         operando: Box<Expresion>,
     },
+}
+
+/// Lo que recorre una comprensión: un rango o una colección. Siempre va en una caja dentro
+/// de [`FormaExpresion::Comprension`], así que el tamaño de sus variantes no importa.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum Fuente {
+    Rango {
+        inicio: Expresion,
+        fin: Expresion,
+        paso: Option<Expresion>,
+    },
+    Coleccion(Expresion),
 }
 
 #[derive(Debug, Clone, PartialEq)]

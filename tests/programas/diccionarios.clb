@@ -1,0 +1,51 @@
+función principal():
+    edades = {"ana": 31, "beto": 25}
+    edades["carla"] = 40
+    edades["ana"] += 1
+    imprimir(edades, longitud(edades), edades["beto"])
+    imprimir("ana" en edades, "zoe" en edades, "zoe" no en edades)
+    imprimir(edades.obtener("zoe"), edades.obtener("ana"), edades.obtener("zoe", -1))
+    imprimir(edades.claves(), edades.valores())
+    imprimir(edades.quitar("beto"), edades)
+    edades["beto"] = 26
+    imprimir(edades)
+    para nombre en edades:
+        imprimir(nombre)
+    para nombre, edad en edades:
+        edades[nombre] = edad * 2
+    imprimir(edades)
+    copia = edades.copiar()
+    copia.limpiar()
+    imprimir(copia, edades == {"beto": 52, "carla": 80, "ana": 64}, copia == edades)
+    vacio: Diccionario[Entero, Lista[Texto]] = {}
+    vacio[3] = ["tres"]
+    vacio[3].agregar("III")
+    imprimir(vacio)
+    por_letra = Diccionario[Texto, Lista[Texto]]()
+    para palabra en ["sol", "sal", "mar", "luz", "mes"]:
+        inicial = palabra[0]
+        si inicial no en por_letra:
+            por_letra[inicial] = Lista[Texto]()
+        por_letra[inicial].agregar(palabra)
+    imprimir(por_letra)
+    banderas = {verdadero: "sí", falso: "no"}
+    imprimir(banderas[1 > 0], {1: 1.5, 2: 2})
+
+    cuadrados = [n * n para n en rango(6)]
+    pares = [n para n en rango(10, 0, -1) si n % 2 == 0]
+    imprimir(cuadrados, pares)
+    letras = [l.mayúsculas() para l en "ñandú" si l != "a"]
+    imprimir(letras)
+    tabla = [[f * c para c en rango(1, 4)] para f en rango(1, 4)]
+    imprimir(tabla)
+    nombres = [nombre + "!" para nombre, edad en edades si edad > 60]
+    imprimir(nombres, [k para k en edades])
+
+    palabras = ["pera", "uva", "manzana", "kiwi", "higo"]
+    palabras.ordenar(por = p => longitud(p))
+    imprimir(palabras)
+    palabras.ordenar(por = p => longitud(p), descendente = verdadero)
+    imprimir(palabras)
+    numeros = [3, 1, 2]
+    numeros.ordenar(descendente = verdadero)
+    imprimir(numeros, numeros.tomar(2), numeros.tomar(10), numeros.tomar(-1))

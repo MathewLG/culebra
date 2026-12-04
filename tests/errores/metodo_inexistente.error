@@ -3,4 +3,4 @@ error: Lista[Entero] no tiene el método 'push'
   |
 3 |     numeros.push(4)
   |             ^
-  = ayuda: los métodos disponibles son: agregar, sacar, insertar, ordenar, invertir, limpiar, copiar, posicion, contar
+  = ayuda: los métodos disponibles son: agregar, sacar, insertar, ordenar, invertir, limpiar, copiar, posicion, contar, tomar

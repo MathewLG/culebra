@@ -1,0 +1,3 @@
+función principal():
+    d = {"a": 1}
+    imprimir(d["b"])

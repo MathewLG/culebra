@@ -1,0 +1,6 @@
+error: no existe el módulo es::red
+ --> tests/errores/modulo_inexistente.clb:1:1
+  |
+1 | usar es::red
+  | ^
+  = ayuda: por ahora el único módulo es es::archivo

@@ -1,0 +1,5 @@
+usar es::archivo
+
+función principal():
+    imprimir("antes")
+    imprimir(archivo.leer("no/existe.txt"))

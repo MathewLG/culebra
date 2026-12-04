@@ -1,0 +1,19 @@
+# El programa de conteo de palabras del documento de diseño: el hito de la fase 2.
+usar es::archivo
+
+estructura Conteo:
+    palabra: Texto
+    veces: Entero
+
+función contar(ruta: Texto) -> Lista[Conteo]:
+    conteos = Diccionario[Texto, Entero]()
+    para línea en archivo.líneas(ruta):
+        para palabra en línea.minúsculas().separar():
+            conteos[palabra] = conteos.obtener(palabra, 0) + 1
+    resultado = [Conteo(palabra, veces) para palabra, veces en conteos]
+    resultado.ordenar(por = c => c.veces, descendente = verdadero)
+    regresa resultado
+
+función principal():
+    para c en contar("tests/programas/datos/quijote.txt").tomar(10):
+        imprimir("{c.palabra}: {c.veces}")

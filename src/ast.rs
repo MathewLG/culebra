@@ -4,9 +4,17 @@ use crate::error::Posicion;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Programa {
+    pub usos: Vec<Uso>,
     pub estructuras: Vec<Estructura>,
     pub enumeraciones: Vec<Enumeracion>,
     pub funciones: Vec<Funcion>,
+}
+
+/// `usar es::archivo`: trae un módulo de la biblioteca estándar.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Uso {
+    pub ruta: Vec<String>,
+    pub posicion: Posicion,
 }
 
 /// `enumeración Nombre:` con sus variantes; cada variante puede llevar datos.
@@ -126,8 +134,9 @@ pub enum Sentencia {
         cuerpo: Vec<Sentencia>,
         posicion: Posicion,
     },
+    /// `para x en coleccion` o, con dos variables, `para clave, valor en diccionario`.
     Para {
-        variable: String,
+        variables: Vec<String>,
         iterable: Expresion,
         cuerpo: Vec<Sentencia>,
         posicion: Posicion,
@@ -212,6 +221,25 @@ pub enum Expresion {
         elementos: Vec<Expresion>,
         posicion: Posicion,
     },
+    /// `{clave: valor, ...}`
+    Diccionario {
+        pares: Vec<(Expresion, Expresion)>,
+        posicion: Posicion,
+    },
+    /// `[elemento para x en coleccion si condicion]`
+    Comprension {
+        elemento: Box<Expresion>,
+        variables: Vec<String>,
+        coleccion: Box<Expresion>,
+        condicion: Option<Box<Expresion>>,
+        posicion: Posicion,
+    },
+    /// Una función anónima de un parámetro: `x => x * 2`.
+    Funcion {
+        parametro: String,
+        cuerpo: Box<Expresion>,
+        posicion: Posicion,
+    },
     /// `nada`: una `Opción` sin valor.
     Nada {
         posicion: Posicion,
@@ -255,6 +283,9 @@ impl Expresion {
             | Expresion::Lista { posicion, .. }
             | Expresion::Construir { posicion, .. }
             | Expresion::Nada { posicion }
+            | Expresion::Diccionario { posicion, .. }
+            | Expresion::Comprension { posicion, .. }
+            | Expresion::Funcion { posicion, .. }
             | Expresion::Probar { posicion, .. }
             | Expresion::Binaria { posicion, .. }
             | Expresion::Unaria { posicion, .. } => *posicion,

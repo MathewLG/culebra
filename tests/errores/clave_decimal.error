@@ -1,0 +1,6 @@
+error: un Decimal no puede ser clave de un diccionario
+ --> tests/errores/clave_decimal.clb:2:16
+  |
+2 |     precios = {1.5: "barato"}
+  |                ^
+  = ayuda: las claves pueden ser Entero, Texto o Booleano

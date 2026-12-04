@@ -31,11 +31,13 @@ enum Tipo {
     ResultadoEntero,
     /// La enumeración `Color` que todo programa generado define.
     Color,
+    Diccionario,
 }
 
 const TIPOS: [Tipo; 4] = [Tipo::Entero, Tipo::Decimal, Tipo::Texto, Tipo::Booleano];
 
-const TODOS: [Tipo; 10] = [
+const TODOS: [Tipo; 11] = [
+    Tipo::Diccionario,
     Tipo::Entero,
     Tipo::Decimal,
     Tipo::Texto,
@@ -81,6 +83,7 @@ impl Tipo {
             Tipo::OpcionEntero => "Opción[Entero]",
             Tipo::ResultadoEntero => "Resultado[Entero, Texto]",
             Tipo::Color => "Color",
+            Tipo::Diccionario => "Diccionario[Texto, Entero]",
         }
     }
 }
@@ -376,15 +379,35 @@ impl Generador {
 
     /// Cambia una lista o una caja que ya existe.
     fn cambiar_coleccion(&mut self, sangria: usize) {
-        let tipo = *self
-            .azar
-            .elegir(&[Tipo::ListaEntero, Tipo::ListaTexto, Tipo::Caja]);
+        let tipo = *self.azar.elegir(&[
+            Tipo::ListaEntero,
+            Tipo::ListaTexto,
+            Tipo::Caja,
+            Tipo::Diccionario,
+        ]);
         let candidatas = self.visibles(tipo, false);
         if candidatas.is_empty() {
             return self.imprimir(sangria);
         }
         let nombre = self.azar.elegir(&candidatas).clone();
         let linea = match tipo {
+            Tipo::Diccionario => {
+                let clave = self.expresion(Tipo::Texto, 2);
+                match self.azar.hasta(3) {
+                    0 => format!("{nombre}[{clave}] = {}", self.expresion(Tipo::Entero, 2)),
+                    1 => format!(
+                        "{nombre}[{clave}] = {nombre}.obtener({clave}, 0) + {}",
+                        self.expresion(Tipo::Entero, 1)
+                    ),
+                    _ => {
+                        let lista = self.expresion(Tipo::ListaTexto, 1);
+                        let descendente = self.expresion(Tipo::Booleano, 1);
+                        format!(
+                            "{lista}.ordenar(por = t => longitud(t), descendente = {descendente})"
+                        )
+                    }
+                }
+            }
             Tipo::Caja => match self.azar.hasta(4) {
                 0 => {
                     let operador = *self.azar.elegir(&["=", "+=", "-=", "*=", "//=", "%="]);
@@ -565,7 +588,7 @@ impl Generador {
             }
         }
         match tipo {
-            Tipo::Entero => match self.azar.hasta(9) {
+            Tipo::Entero => match self.azar.hasta(12) {
                 0 => format!("(-{})", self.expresion(Tipo::Entero, p)),
                 1 => format!("entero({})", self.expresion(Tipo::Decimal, p)),
                 2 => format!("longitud({})", self.expresion(Tipo::Texto, p)),
@@ -579,6 +602,16 @@ impl Generador {
                     format!("{lista}.contar({})", self.expresion(Tipo::Entero, p))
                 }
                 6 => format!("{}.n", self.expresion(Tipo::Caja, p)),
+                8 => {
+                    let diccionario = self.expresion(Tipo::Diccionario, p);
+                    if self.azar.probabilidad(50) {
+                        format!("longitud({diccionario})")
+                    } else {
+                        let clave = self.expresion(Tipo::Texto, p);
+                        let otro = self.expresion(Tipo::Entero, p);
+                        format!("{diccionario}.obtener({clave}, {otro})")
+                    }
+                }
                 7 => {
                     let tipo = *self
                         .azar
@@ -689,8 +722,32 @@ impl Generador {
                 } else {
                     Tipo::Texto
                 };
-                match self.azar.hasta(3) {
+                match self.azar.hasta(5) {
                     0 => format!("{}.copiar()", self.expresion(tipo, p)),
+                    3 => {
+                        let variable = self.nombre_comun("c");
+                        let fuente = *self.azar.elegir(&[Tipo::ListaEntero, Tipo::ListaTexto]);
+                        let coleccion = self.expresion(fuente, p);
+                        let tipo_variable = if fuente == Tipo::ListaEntero {
+                            Tipo::Entero
+                        } else {
+                            Tipo::Texto
+                        };
+                        self.ambitos.push(Vec::new());
+                        self.declarar(variable.clone(), tipo_variable, false);
+                        let valor = self.expresion(elemento, p);
+                        // Una condición puede dejar la lista vacía, así que se usa poco.
+                        let condicion = if self.azar.probabilidad(20) {
+                            format!(" si {}", self.expresion(Tipo::Booleano, p))
+                        } else {
+                            String::new()
+                        };
+                        self.ambitos.pop();
+                        format!("[{valor} para {variable} en {coleccion}{condicion}]")
+                    }
+                    4 if tipo == Tipo::ListaTexto => {
+                        format!("{}.claves()", self.expresion(Tipo::Diccionario, p))
+                    }
                     1 if tipo == Tipo::ListaEntero => {
                         format!("{}.l", self.expresion(Tipo::Caja, p))
                     }
@@ -700,6 +757,15 @@ impl Generador {
                             .collect();
                         format!("[{}]", elementos.join(", "))
                     }
+                }
+            }
+            Tipo::Diccionario => {
+                if self.azar.probabilidad(50) {
+                    format!("{}.copiar()", self.expresion(Tipo::Diccionario, p))
+                } else {
+                    let clave = self.expresion(Tipo::Texto, p);
+                    let valor = self.expresion(Tipo::Entero, p);
+                    format!("{{{clave}: {valor}, \"fijo\": 1}}")
                 }
             }
             Tipo::OpcionEntero => format!("algo({})", self.expresion(Tipo::Entero, p)),
@@ -812,6 +878,7 @@ impl Generador {
             Tipo::OpcionEntero => "algo(1)".to_string(),
             Tipo::ResultadoEntero => "mitad(4)".to_string(),
             Tipo::Color => "Color.Rojo".to_string(),
+            Tipo::Diccionario => "{\"a\": 1}".to_string(),
         }
     }
 
