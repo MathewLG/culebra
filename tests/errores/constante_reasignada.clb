@@ -1,0 +1,5 @@
+LIMITE = 10
+
+función principal():
+    LIMITE = 20
+    imprimir(LIMITE)

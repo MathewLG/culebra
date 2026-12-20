@@ -34,6 +34,7 @@ def main():
     carpeta = Path(tempfile.mkdtemp(prefix="culebra-bancos-"))
     sufijo = ".exe" if os.name == "nt" else ""
     print(f"{'programa':<16}{'Culebra':>10}{'Python':>10}{'Rust':>10}{'vs Python':>12}")
+    filas = []
     for programa in sorted(BANCOS.glob("*.clb")):
         nombre = programa.stem
         ejecutable = carpeta / (nombre + sufijo)
@@ -49,6 +50,14 @@ def main():
             subprocess.run(["rustc", "--edition", "2021", "-O", fuente_rust, "-o", binario], check=True)
             rust = f"{medir([binario])[0]:.3f}s"
         print(f"{nombre:<16}{culebra:>9.3f}s{python:>9.3f}s{rust:>10}{python / culebra:>11.1f}x")
+        filas.append(f"| {nombre} | {culebra:.3f}s | {python:.3f}s | {rust or '—'} | {python / culebra:.1f}x |")
+    # En GitHub Actions, la tabla queda en el resumen del trabajo.
+    resumen = os.environ.get("GITHUB_STEP_SUMMARY")
+    if resumen:
+        with open(resumen, "a", encoding="utf-8") as archivo:
+            archivo.write(f"## Rendimiento ({os.cpu_count()} núcleos)\n\n")
+            archivo.write("| programa | Culebra | Python | Rust | vs Python |\n|---|---|---|---|---|\n")
+            archivo.write("\n".join(filas) + "\n")
 
 
 if __name__ == "__main__":

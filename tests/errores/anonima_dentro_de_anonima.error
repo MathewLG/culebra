@@ -1,0 +1,6 @@
+error: una función anónima no puede tener otra adentro
+ --> tests/errores/anonima_dentro_de_anonima.clb:2:57
+  |
+2 |     f: Función[Entero, Función[Entero, Entero]] = a => (b => a + b)
+  |                                                         ^
+  = ayuda: define la de adentro como una función con nombre

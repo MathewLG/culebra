@@ -1,0 +1,5 @@
+error: no puedo usar '==' con Función[Entero, Entero] y Función[Entero, Entero]
+ --> tests/errores/comparar_funciones.clb:5:20
+  |
+5 |     imprimir(doble == doble)
+  |                    ^

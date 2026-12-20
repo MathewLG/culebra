@@ -1,0 +1,3 @@
+función principal():
+    a, b = [1, 2]
+    imprimir(a)

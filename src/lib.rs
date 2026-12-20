@@ -4,6 +4,7 @@
 //! → [`generador`] → Rust. El mismo IR también se traduce a Python con [`python`].
 
 pub mod ast;
+pub mod cache;
 pub mod error;
 pub mod formateador;
 pub mod generador;
@@ -84,6 +85,7 @@ pub fn cargar_con(
         estructuras: Vec::new(),
         enumeraciones: Vec::new(),
         funciones: Vec::new(),
+        constantes: Vec::new(),
     };
     let mut en_curso = Vec::new();
     let resultado = cargar_archivo(ruta, None, leer, &mut fuentes, &mut programa, &mut en_curso);
@@ -197,6 +199,7 @@ fn cargar_archivo(
     programa.estructuras.extend(archivo.estructuras);
     programa.enumeraciones.extend(archivo.enumeraciones);
     programa.funciones.extend(archivo.funciones);
+    programa.constantes.extend(archivo.constantes);
     Ok(())
 }
 

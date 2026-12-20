@@ -1,0 +1,8 @@
+estructura Punto:
+    x: Entero
+
+    función x(yo) -> Entero:
+        regresa yo.x
+
+función principal():
+    imprimir(Punto(1).x)

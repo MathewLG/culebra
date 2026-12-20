@@ -35,11 +35,14 @@ enum Tipo {
     /// La enumeración `Color` que todo programa generado define.
     Color,
     Diccionario,
+    /// `Tupla[Entero, Texto]`
+    Par,
 }
 
 const TIPOS: [Tipo; 4] = [Tipo::Entero, Tipo::Decimal, Tipo::Texto, Tipo::Booleano];
 
-const TODOS: [Tipo; 11] = [
+const TODOS: [Tipo; 12] = [
+    Tipo::Par,
     Tipo::Diccionario,
     Tipo::Entero,
     Tipo::Decimal,
@@ -55,7 +58,19 @@ const TODOS: [Tipo; 11] = [
 
 /// Las listas generadas nunca quedan vacías (no se usa `sacar` ni `limpiar`), así que
 /// `lista[0]` y `lista[-1]` siempre existen.
-const ESTRUCTURA: &str = "estructura Caja:\n    n: Entero\n    t: Texto\n    l: Lista[Entero]\n";
+const ESTRUCTURA: &str = "\
+estructura Caja:
+    n: Entero
+    t: Texto
+    l: Lista[Entero]
+
+    función total(yo, k: Entero) -> Entero:
+        regresa yo.n + k * longitud(yo.l)
+
+    función crecer(yo, k: Entero):
+        yo.l.agregar(k)
+        yo.n = yo.n + 1
+";
 
 /// Tipos y funciones fijos al inicio de cada programa: `cuarto` usa `?`.
 const PRELUDIO: &str = "\
@@ -71,6 +86,9 @@ función mitad(n: Entero) -> Resultado[Entero, Texto]:
 función cuarto(n: Entero) -> Resultado[Entero, Texto]:
     m = mitad(n)?
     regresa mitad(m)
+
+función aplicar(f: Función[Entero, Entero], x: Entero) -> Entero:
+    regresa f(x)
 ";
 
 impl Tipo {
@@ -87,6 +105,7 @@ impl Tipo {
             Tipo::ResultadoEntero => "Resultado[Entero, Texto]",
             Tipo::Color => "Color",
             Tipo::Diccionario => "Diccionario[Texto, Entero]",
+            Tipo::Par => "Tupla[Entero, Texto]",
         }
     }
 }
@@ -153,6 +172,10 @@ struct Generador {
     /// Solo algunos programas usan los valores extremos: casi cualquier operación con ellos
     /// se desborda, y el resto del programa ya no se ejecutaría.
     extremos: bool,
+    /// Las constantes del nivel superior: `K1 = 3 * 2`.
+    constantes: Vec<(String, Tipo)>,
+    /// Dentro de una función anónima no se crea otra: Culebra no las anida.
+    en_anonima: bool,
 }
 
 impl Generador {
@@ -170,6 +193,8 @@ impl Generador {
             ciclos: 0,
             retorno: None,
             llamadas_en_ciclos: false,
+            constantes: Vec::new(),
+            en_anonima: false,
         }
     }
 
@@ -217,6 +242,9 @@ impl Generador {
         self.salida.push_str(ESTRUCTURA);
         self.salida.push_str(PRELUDIO);
         for _ in 0..self.azar.hasta(4) {
+            self.constante();
+        }
+        for _ in 0..self.azar.hasta(4) {
             self.funcion();
         }
         self.llamadas_en_ciclos = true;
@@ -226,6 +254,43 @@ impl Generador {
         self.bloque_azar(1, 4, 8);
         self.ambitos.pop();
         self.salida
+    }
+
+    /// Una constante hecha de literales y de las constantes anteriores.
+    fn constante(&mut self) {
+        let tipo = *self.azar.elegir(&TIPOS);
+        let anteriores: Vec<String> = self
+            .constantes
+            .iter()
+            .filter(|(_, t)| *t == tipo)
+            .map(|(n, _)| n.clone())
+            .collect();
+        let parte = |generador: &mut Generador| {
+            if !anteriores.is_empty() && generador.azar.probabilidad(50) {
+                generador.azar.elegir(&anteriores).clone()
+            } else {
+                generador.hoja(tipo)
+            }
+        };
+        let valor = match tipo {
+            Tipo::Entero | Tipo::Decimal if self.azar.probabilidad(60) => {
+                let operador = *self.azar.elegir(&["+", "-", "*"]);
+                let a = parte(self);
+                let b = parte(self);
+                format!("{a} {operador} {b}")
+            }
+            Tipo::Texto if self.azar.probabilidad(50) => {
+                let a = parte(self);
+                let b = parte(self);
+                format!("{a} + {b}")
+            }
+            Tipo::Booleano if self.azar.probabilidad(50) => format!("no {}", parte(self)),
+            _ => parte(self),
+        };
+        self.contador += 1;
+        let nombre = format!("K{}", self.contador);
+        self.linea(0, &format!("{nombre} = {valor}"));
+        self.constantes.push((nombre, tipo));
     }
 
     fn funcion(&mut self) {
@@ -286,6 +351,29 @@ impl Generador {
     }
 
     fn sentencia(&mut self, sangria: usize) {
+        let pares = self.visibles(Tipo::Par, false);
+        if !pares.is_empty() && self.azar.probabilidad(4) {
+            let par = self.azar.elegir(&pares).clone();
+            // Sin nombres peligrosos: en una tupla, `_` descarta el elemento.
+            let a = self.nombre_comun("v");
+            let b = self.nombre_comun("v");
+            // A veces se reparte a mano con los nombres al revés, para probar el intercambio.
+            if self.azar.probabilidad(30) {
+                self.linea(sangria, &format!("{b}, {a} = {par}[-1], {par}[0]"));
+            } else {
+                self.linea(sangria, &format!("{a}, {b} = {par}"));
+            }
+            self.declarar(a, Tipo::Entero, false);
+            self.declarar(b, Tipo::Texto, false);
+            return;
+        }
+        let cajas = self.visibles(Tipo::Caja, false);
+        if !cajas.is_empty() && self.azar.probabilidad(4) {
+            let caja = self.azar.elegir(&cajas).clone();
+            let k = self.expresion(Tipo::Entero, 2);
+            self.linea(sangria, &format!("{caja}.crecer({k})"));
+            return;
+        }
         let anidar = sangria < 4;
         match self.azar.hasta(18) {
             0..=2 => {
@@ -587,9 +675,39 @@ impl Generador {
         let suma = self.expresion(Tipo::Entero, 2);
         self.linea(sangria + 2, &format!("{acumulado} += {suma}"));
         self.ambitos.pop();
-        self.linea(sangria + 1, &format!("{lista}[{variable}] = {acumulado}"));
+        // A veces la vuelta acumula en una variable de afuera en lugar de escribir su
+        // elemento: también se reparte, y se acumula en orden.
+        let total = self
+            .azar
+            .probabilidad(40)
+            .then(|| self.nombre_comun("total"));
+        match &total {
+            Some(total) => {
+                let operador = *self.azar.elegir(&["+=", "-=", "*="]);
+                self.linea(sangria + 1, &format!("{total} {operador} {acumulado}"));
+            }
+            None => self.linea(sangria + 1, &format!("{lista}[{variable}] = {acumulado}")),
+        }
         self.ambitos.pop();
         self.ciclos -= 1;
+        if let Some(total) = total {
+            // El total se crea antes del ciclo: se inserta su línea arriba del `para`.
+            let encabezado = format!(
+                "{}para {variable} en rango({vueltas}){secuencia}:\n",
+                "    ".repeat(sangria)
+            );
+            let inicio = self
+                .salida
+                .rfind(&encabezado)
+                .expect("el ciclo se acaba de escribir");
+            let valor = *self.azar.elegir(&["0", "1", "-3"]);
+            self.salida.insert_str(
+                inicio,
+                &format!("{}{total} = {valor}\n", "    ".repeat(sangria)),
+            );
+            self.linea(sangria, &format!("imprimir({total})"));
+            self.declarar(total, Tipo::Entero, false);
+        }
         self.declarar(lista, Tipo::ListaEntero, false);
     }
 
@@ -635,6 +753,53 @@ impl Generador {
                 let indice = *self.azar.elegir(&candidatas);
                 return self.llamada(indice, p);
             }
+        }
+        if tipo == Tipo::Entero
+            && self.azar.probabilidad(4)
+            && !(self.en_anonima
+                && self
+                    .funciones
+                    .iter()
+                    .all(|f| f.parametros != [Tipo::Entero] || f.retorno != Some(Tipo::Entero)))
+        {
+            let argumento = self.expresion(Tipo::Entero, p);
+            // Una función con nombre que recibe y regresa un Entero, o una anónima cuyo
+            // cuerpo solo ve su parámetro (así nunca captura una variable que cambie).
+            let candidatas: Vec<String> = self
+                .funciones
+                .iter()
+                .filter(|f| f.parametros == [Tipo::Entero] && f.retorno == Some(Tipo::Entero))
+                .map(|f| f.nombre.clone())
+                .collect();
+            let funcion =
+                if !candidatas.is_empty() && (self.en_anonima || self.azar.probabilidad(40)) {
+                    self.azar.elegir(&candidatas).clone()
+                } else {
+                    let parametro = self.nombre_comun("x");
+                    let afuera = std::mem::replace(
+                        &mut self.ambitos,
+                        vec![vec![Variable {
+                            nombre: parametro.clone(),
+                            tipo: Tipo::Entero,
+                            fija: true,
+                        }]],
+                    );
+                    self.en_anonima = true;
+                    let cuerpo = self.expresion(Tipo::Entero, p);
+                    self.en_anonima = false;
+                    self.ambitos = afuera;
+                    format!("{parametro} => {cuerpo}")
+                };
+            return format!("aplicar({funcion}, {argumento})");
+        }
+        if matches!(tipo, Tipo::Entero | Tipo::Texto) && self.azar.probabilidad(5) {
+            let indice = if tipo == Tipo::Entero { "0" } else { "-1" };
+            return format!("{}[{indice}]", self.expresion(Tipo::Par, p));
+        }
+        if tipo == Tipo::Entero && self.azar.probabilidad(5) {
+            let caja = self.expresion(Tipo::Caja, p);
+            let k = self.expresion(Tipo::Entero, p);
+            return format!("{caja}.total({k})");
         }
         match tipo {
             Tipo::Entero => match self.azar.hasta(14) {
@@ -844,6 +1009,11 @@ impl Generador {
                     format!("{{{clave}: {valor}, \"fijo\": 1}}")
                 }
             }
+            Tipo::Par => {
+                let a = self.expresion(Tipo::Entero, p);
+                let b = self.expresion(Tipo::Texto, p);
+                format!("({a}, {b})")
+            }
             Tipo::OpcionEntero => format!("algo({})", self.expresion(Tipo::Entero, p)),
             Tipo::ResultadoEntero => {
                 let funcion = *self.azar.elegir(&["mitad", "cuarto"]);
@@ -895,6 +1065,15 @@ impl Generador {
     }
 
     fn hoja(&mut self, tipo: Tipo) -> String {
+        let constantes: Vec<String> = self
+            .constantes
+            .iter()
+            .filter(|(_, t)| *t == tipo)
+            .map(|(n, _)| n.clone())
+            .collect();
+        if !constantes.is_empty() && !self.ambitos.is_empty() && self.azar.probabilidad(20) {
+            return self.azar.elegir(&constantes).clone();
+        }
         let variables = self.visibles(tipo, false);
         if !variables.is_empty() && self.azar.probabilidad(60) {
             return self.azar.elegir(&variables).clone();
@@ -955,6 +1134,7 @@ impl Generador {
             Tipo::ResultadoEntero => "mitad(4)".to_string(),
             Tipo::Color => "Color.Rojo".to_string(),
             Tipo::Diccionario => "{\"a\": 1}".to_string(),
+            Tipo::Par => "(1, \"uno\")".to_string(),
         }
     }
 

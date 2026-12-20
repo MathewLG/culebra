@@ -16,6 +16,30 @@ pub struct Programa {
     pub estructuras: Vec<Estructura>,
     pub enumeraciones: Vec<Enumeracion>,
     pub funciones: Vec<Funcion>,
+    /// `LIMITE = 100` en el nivel superior: un valor fijo que se puede usar en todo el
+    /// programa.
+    pub constantes: Vec<Constante>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Constante {
+    pub nombre: String,
+    pub valor: Expresion,
+    pub posicion: Posicion,
+}
+
+/// Los métodos de una estructura son funciones con este nombre: `Punto·distancia`. El
+/// punto medio no se puede escribir en Culebra, así que no choca con ninguna función, y es
+/// válido en los nombres de Rust y de Python.
+pub const SEPARADOR_DE_METODO: char = '·';
+
+pub fn nombre_de_metodo(estructura: &str, metodo: &str) -> String {
+    format!("{estructura}{SEPARADOR_DE_METODO}{metodo}")
+}
+
+/// Cómo se muestra el nombre de una función en un mensaje: `Punto.distancia` para un método.
+pub fn nombre_visible(funcion: &str) -> String {
+    funcion.replace(SEPARADOR_DE_METODO, ".")
 }
 
 /// `usar es::archivo` trae un módulo de la biblioteca estándar. `usar rust::strsim "0.11"`
@@ -144,6 +168,12 @@ pub enum Sentencia {
         valor: Expresion,
         posicion: Posicion,
     },
+    /// `a, b = valor`: cada nombre recibe un elemento de una tupla.
+    Desempacar {
+        nombres: Vec<String>,
+        valor: Expresion,
+        posicion: Posicion,
+    },
     /// `si` con sus `sino si` en `ramas`, y el `sino` final opcional.
     Si {
         ramas: Vec<(Expresion, Vec<Sentencia>)>,
@@ -182,6 +212,7 @@ impl Sentencia {
         match self {
             Sentencia::Expresion(expresion) => expresion.posicion(),
             Sentencia::Asignacion { posicion, .. }
+            | Sentencia::Desempacar { posicion, .. }
             | Sentencia::Si { posicion, .. }
             | Sentencia::Mientras { posicion, .. }
             | Sentencia::Para { posicion, .. }
@@ -244,6 +275,11 @@ pub enum Expresion {
         elementos: Vec<Expresion>,
         posicion: Posicion,
     },
+    /// `(a, b)`, o `a, b` después de `=` o de `regresa`.
+    Tupla {
+        elementos: Vec<Expresion>,
+        posicion: Posicion,
+    },
     /// `{clave: valor, ...}`
     Diccionario {
         pares: Vec<(Expresion, Expresion)>,
@@ -257,9 +293,9 @@ pub enum Expresion {
         condicion: Option<Box<Expresion>>,
         posicion: Posicion,
     },
-    /// Una función anónima de un parámetro: `x => x * 2`.
+    /// Una función anónima: `x => x * 2`, `(a, b) => a + b` o `() => 0`.
     Funcion {
-        parametro: String,
+        parametros: Vec<String>,
         cuerpo: Box<Expresion>,
         posicion: Posicion,
     },
@@ -304,6 +340,7 @@ impl Expresion {
             | Expresion::Campo { posicion, .. }
             | Expresion::Indice { posicion, .. }
             | Expresion::Lista { posicion, .. }
+            | Expresion::Tupla { posicion, .. }
             | Expresion::Construir { posicion, .. }
             | Expresion::Nada { posicion }
             | Expresion::Diccionario { posicion, .. }

@@ -1,6 +1,6 @@
-error: Lista[Entero] no tiene el método 'push'
- --> tests/errores/metodo_inexistente.clb:3:13
+error: un Punto no tiene el método 'saltar'
+ --> tests/errores/metodo_inexistente.clb:9:7
   |
-3 |     numeros.push(4)
-  |             ^
-  = ayuda: en Culebra se escribe agregar
+9 |     p.saltar(2)
+  |       ^
+  = ayuda: sus métodos son: mover

@@ -1,3 +1,9 @@
+estructura Punto:
+    x: Entero
+
+    función mover(yo, dx: Entero):
+        yo.x += dx
+
 función principal():
-    numeros = [3, 1, 2]
-    numeros.push(4)
+    p = Punto(1)
+    p.saltar(2)

@@ -2,7 +2,7 @@
   "name": "culebra",
   "displayName": "Culebra",
   "description": "Culebra, el lenguaje de programación en español: colores, errores mientras escribes, formato, ir a la definición y completado.",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "publisher": "MathewLG",
   "license": "MIT OR Apache-2.0",
   "repository": {

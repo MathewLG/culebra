@@ -1,0 +1,6 @@
+error: 'Punto' ya tiene un campo llamado 'x'
+ --> tests/errores/metodo_igual_a_campo.clb:4:5
+  |
+4 |     función x(yo) -> Entero:
+  |     ^
+  = ayuda: un método no puede llamarse igual que un campo
