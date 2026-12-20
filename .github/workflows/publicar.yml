@@ -47,9 +47,27 @@ jobs:
           name: ${{ matrix.nombre }}
           path: culebra-*.*z*
 
+  vscode:
+    name: Extensión de VS Code
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: editores/vscode
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --no-audit --no-fund
+      - run: npx vsce package --out "culebra-${GITHUB_REF_NAME#v}.vsix"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: extension-vscode
+          path: editores/vscode/culebra-*.vsix
+
   release:
     name: Crear el release
-    needs: binarios
+    needs: [binarios, vscode]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

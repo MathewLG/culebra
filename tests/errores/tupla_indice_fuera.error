@@ -1,0 +1,5 @@
+error: la tupla tiene 2 elementos y el índice 2 queda fuera
+ --> tests/errores/tupla_indice_fuera.clb:3:18
+  |
+3 |     imprimir(par[2])
+  |                  ^

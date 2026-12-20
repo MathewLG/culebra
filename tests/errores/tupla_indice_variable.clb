@@ -1,0 +1,4 @@
+función principal():
+    par = (1, "a")
+    i = 0
+    imprimir(par[i])

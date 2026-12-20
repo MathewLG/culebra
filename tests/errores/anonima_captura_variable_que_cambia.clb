@@ -1,0 +1,5 @@
+función principal():
+    n = 1
+    f: Función[Entero] = () => n
+    n = 2
+    imprimir(f())

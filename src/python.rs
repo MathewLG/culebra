@@ -162,6 +162,9 @@ def _repr(valor):
         return "nada"
     if isinstance(valor, list):
         return "[" + ", ".join(_repr(x) for x in valor) + "]"
+    if isinstance(valor, tuple):
+        coma = "," if len(valor) == 1 else ""
+        return "(" + ", ".join(_repr(x) for x in valor) + coma + ")"
     if isinstance(valor, dict):
         return "{" + ", ".join(_repr(k) + ": " + _repr(v) for k, v in valor.items()) + "}"
     if isinstance(valor, _Valor):
@@ -990,6 +993,49 @@ impl Traductor {
             | FormaExpresion::Mover(nombre)
             | FormaExpresion::Prestado(nombre) => variable(nombre),
             FormaExpresion::Actual => "_actual".to_string(),
+            FormaExpresion::Tupla(elementos) => {
+                let partes: Vec<String> = elementos.iter().map(|e| self.expresion(e)).collect();
+                match partes.as_slice() {
+                    [uno] => format!("({uno},)"),
+                    _ => format!("({})", partes.join(", ")),
+                }
+            }
+            FormaExpresion::ElementoTupla { tupla, indice } => {
+                format!("{}[{indice}]", self.expresion(tupla))
+            }
+            FormaExpresion::FuncionNombrada { nombre, .. } => self.global(nombre),
+            FormaExpresion::Anonima {
+                parametros,
+                capturas,
+                cuerpo,
+            } => {
+                let nombres: Vec<String> = parametros.iter().map(|(n, _)| variable(n)).collect();
+                let funcion = format!(
+                    "(lambda {}: {})",
+                    nombres.join(", "),
+                    self.expresion(cuerpo)
+                );
+                if capturas.is_empty() {
+                    funcion
+                } else {
+                    // Las capturas se copian al crear la función, como en Rust.
+                    let locales: Vec<String> = capturas.iter().map(|(n, _)| variable(n)).collect();
+                    let valores: Vec<String> =
+                        capturas.iter().map(|(_, v)| self.expresion(v)).collect();
+                    format!(
+                        "(lambda {}: {funcion})({})",
+                        locales.join(", "),
+                        valores.join(", ")
+                    )
+                }
+            }
+            FormaExpresion::LlamarValor {
+                funcion,
+                argumentos,
+            } => {
+                let valores: Vec<String> = argumentos.iter().map(|a| self.expresion(a)).collect();
+                format!("{}({})", self.expresion(funcion), valores.join(", "))
+            }
             FormaExpresion::Llamada {
                 nombre,
                 argumentos,

@@ -10,12 +10,14 @@ Colores para los archivos `.clb` y, con `culebra lsp`:
 
 ## Instalar
 
-Necesitas `culebra` en el PATH (ver el README del proyecto). Luego, desde esta carpeta:
+Necesitas `culebra` en el PATH (ver el README del proyecto). Cada release de GitHub trae el archivo `culebra-<versión>.vsix`; instálalo con `code --install-extension culebra-1.0.0.vsix`.
+
+Para empaquetarla tú, desde esta carpeta:
 
 ```
 npm install
 npm run empaquetar
-code --install-extension culebra-0.2.0.vsix
+code --install-extension culebra-1.0.0.vsix
 ```
 
 Si `culebra` no está en el PATH, pon su ruta en la opción `culebra.ruta`.

@@ -3,4 +3,4 @@ error: un Decimal no puede ser clave de un diccionario
   |
 2 |     precios = {1.5: "barato"}
   |                ^
-  = ayuda: las claves pueden ser Entero, Texto o Booleano
+  = ayuda: las claves pueden ser Entero, Texto, Booleano o una Tupla de ellos

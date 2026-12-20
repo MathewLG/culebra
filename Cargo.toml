@@ -1,6 +1,6 @@
 [package]
 name = "culebra-lang"
-version = "0.2.0"
+version = "1.0.0"
 edition = "2024"
 description = "Un lenguaje de programación en español que compila a Rust"
 repository = "https://github.com/MathewLG/culebra"

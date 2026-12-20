@@ -1,0 +1,6 @@
+error: un valor de tipo Función[Entero, Entero] no se puede mostrar
+ --> tests/errores/imprimir_una_funcion.clb:5:5
+  |
+5 |     imprimir(doble)
+  |     ^
+  = ayuda: una función no tiene texto; muestra lo que regresa al llamarla

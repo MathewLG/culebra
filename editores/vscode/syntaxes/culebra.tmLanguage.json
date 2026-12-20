@@ -63,7 +63,7 @@
         },
         {
           "name": "support.type.culebra",
-          "match": "\\b(Entero|Decimal|Texto|Booleano|Nada|Lista|Diccionario|Opci[oó]n|Resultado)\\b"
+          "match": "\\b(Entero|Decimal|Texto|Booleano|Nada|Lista|Diccionario|Opci[oó]n|Resultado|Tupla|Funci[oó]n)\\b"
         },
         {
           "name": "entity.name.type.culebra",

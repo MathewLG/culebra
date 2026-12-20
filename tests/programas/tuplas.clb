@@ -1,0 +1,27 @@
+# Tuplas: valores fijos de distintos tipos, como en Python.
+
+función dividir(a: Entero, b: Entero) -> Tupla[Entero, Entero]:
+    regresa a // b, a % b
+
+función principal():
+    c, r = dividir(17, 5)
+    imprimir(c, r)
+    a = 1
+    b = 2
+    a, b = b, a
+    imprimir(a, b)
+    par = (3, "tres")
+    imprimir(par, par[0], par[-1], (1,), (1.5, verdadero, "x", [1, 2]))
+    pares = [(2, "b"), (1, "z"), (2, "a")]
+    para n, letra en pares:
+        imprimir(n, letra)
+    pares.ordenar()
+    imprimir(pares, ordenado([(3, 1), (1, 2)]))
+    imprimir([n * 10 para n, _ en pares])
+    tablero = {(0, 0): "X", (1, 2): "O"}
+    imprimir(tablero[(1, 2)], (0, 0) en tablero, tablero)
+    imprimir((1, 2) < (1, 3), (1, "a") == (1, "a"))
+    t: Tupla[Decimal, Texto] = 1, "uno"
+    imprimir(t)
+    _, segundo = t
+    imprimir(segundo)

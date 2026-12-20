@@ -1,0 +1,3 @@
+función principal():
+    par = (1, "a")
+    imprimir(par[2])
