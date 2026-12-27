@@ -4,6 +4,17 @@ Todos los cambios que se notan al usar Culebra. El formato sigue [Keep a Changel
 
 ## Sin publicar
 
+### Corregido
+
+- `separar()` y `recortar()` usan los mismos espacios que Python, que incluyen los separadores de control `\x1c` a `\x1f`. Antes, `"a\x1cb".separar()` daba una sola palabra en lugar de dos.
+- `imprimir` evalúa todos sus argumentos antes de mostrarlos, como Python. En `imprimir(lista, sacar_uno(lista))`, la lista se muestra ya cambiada, igual que en la traducción a Python.
+
+### Rendimiento
+
+- `minúsculas`, `mayúsculas` y `separar` son más rápidos con textos casi todos ASCII.
+- `d[k] = d.obtener(k, x) + y` y `d[k] += y` buscan la clave una sola vez cuando el resto son literales y variables.
+- Nuevo `bancos/conteo.clb`: el conteo de palabras sobre 27 MB de texto que `medir.py` genera con una semilla fija. Pasa de 1.2 a 1.4 veces más rápido que Python.
+
 ## [1.0.0]
 
 La primera versión estable. Desde aquí, un programa que compila y corre con una 1.x lo sigue haciendo, con la misma salida, en cualquier 1.y posterior (ver la sección 20 de la especificación).

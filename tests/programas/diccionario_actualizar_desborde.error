@@ -1,0 +1,2 @@
+error al ejecutar el programa: una suma dio un resultado que no cabe en un Entero
+ --> diccionario_actualizar_desborde.clb:5

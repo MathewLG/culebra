@@ -541,7 +541,7 @@ función principal():
 
 ## 19. Cómo se muestra un valor
 
-`imprimir` separa sus argumentos con un espacio y termina con un salto de línea.
+`imprimir` separa sus argumentos con un espacio y termina con un salto de línea. Como en Python, primero evalúa todos los argumentos y después los muestra: si uno cambia una lista que va antes, la lista se muestra ya cambiada.
 
 - Un `Decimal` se muestra como en Python: `2.0`, `0.1`, `1e+20`, `inf`.
 - `verdadero` y `falso` se escriben así.
