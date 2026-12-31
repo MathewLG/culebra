@@ -1,0 +1,22 @@
+# Como Python, imprimir evalúa todos sus argumentos antes de mostrarlos: si uno cambia una
+# lista, un diccionario o una estructura que va antes, se ve ya cambiado.
+estructura Caja:
+    l: Lista[Entero]
+
+función crecer(c: Caja) -> Entero:
+    c.l.agregar(9)
+    regresa longitud(c.l)
+
+función poner_nuevo(d: Diccionario[Texto, Entero]) -> Texto:
+    d["nuevo"] = 1
+    regresa "listo"
+
+función principal():
+    caja = Caja([1])
+    imprimir(caja.l, crecer(caja), caja)
+    d = {"a": 1}
+    imprimir(d, poner_nuevo(d))
+    lista = [1, 2]
+    imprimir(lista, lista.sacar(), lista)
+    imprimir(caja.l, "fin")
+    imprimir(longitud(lista), lista)

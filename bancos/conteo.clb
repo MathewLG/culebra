@@ -1,0 +1,22 @@
+# El conteo de palabras del documento de diseño, sobre los 27 MB de texto que prepara
+# medir.py en target/bancos/texto.txt.
+usar es::archivo
+
+estructura Conteo:
+    palabra: Texto
+    veces: Entero
+
+función contar(ruta: Texto) -> Lista[Conteo]:
+    conteos = Diccionario[Texto, Entero]()
+    para línea en archivo.líneas(ruta):
+        para palabra en línea.minúsculas().separar():
+            conteos[palabra] = conteos.obtener(palabra, 0) + 1
+    resultado = [Conteo(palabra, veces) para palabra, veces en conteos]
+    resultado.ordenar(por = c => c.veces, descendente = verdadero)
+    regresa resultado
+
+función principal():
+    conteos = contar("target/bancos/texto.txt")
+    imprimir(longitud(conteos))
+    para c en conteos.tomar(10):
+        imprimir("{c.palabra}: {c.veces}")

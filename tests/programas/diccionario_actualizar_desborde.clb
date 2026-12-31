@@ -1,0 +1,5 @@
+función principal():
+    d = {"a": 9_223_372_036_854_775_806}
+    d["a"] = d.obtener("a", 0) + 1
+    imprimir(d)
+    d["a"] = d.obtener("a", 0) + 1

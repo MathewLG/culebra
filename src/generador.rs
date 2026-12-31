@@ -618,6 +618,49 @@ fn culebra_dicc_poner<K: Eq + Hash + Clone, V>(diccionario: &CulebraDiccionario<
     diccionario.borrow_mut().poner(clave, valor);
 }
 
+/// `diccionario[clave] = cambiar(diccionario.obtener(clave, otro))` con una sola búsqueda.
+/// `cambiar` no lee el diccionario: el generador solo la usa cuando el resto de la expresión
+/// son literales y variables.
+#[track_caller]
+fn culebra_dicc_actualizar<K: Eq + Hash + Clone, V: Clone>(
+    diccionario: &CulebraDiccionario<K, V>,
+    clave: &K,
+    otro: V,
+    cambiar: impl FnOnce(V) -> V,
+) {
+    let mut diccionario = diccionario.borrow_mut();
+    match diccionario.indice.get(clave) {
+        Some(&posicion) => {
+            let actual = diccionario.pares[posicion].1.clone();
+            diccionario.pares[posicion].1 = cambiar(actual);
+        }
+        None => {
+            let valor = cambiar(otro);
+            let posicion = diccionario.pares.len();
+            diccionario.indice.insert(clave.clone(), posicion);
+            diccionario.pares.push((clave.clone(), valor));
+        }
+    }
+}
+
+/// `diccionario[clave] += valor` con una sola búsqueda, con la misma regla que
+/// [`culebra_dicc_actualizar`]. Como en Python, la clave ya tiene que estar.
+#[track_caller]
+fn culebra_dicc_cambiar<K: Eq + Hash + Clone + CulebraMostrar, V: Clone>(
+    diccionario: &CulebraDiccionario<K, V>,
+    clave: &K,
+    cambiar: impl FnOnce(V) -> V,
+) {
+    let mut diccionario = diccionario.borrow_mut();
+    match diccionario.indice.get(clave) {
+        Some(&posicion) => {
+            let actual = diccionario.pares[posicion].1.clone();
+            diccionario.pares[posicion].1 = cambiar(actual);
+        }
+        None => culebra_falla(&format!("la clave {} no está en el diccionario", clave.repr())),
+    }
+}
+
 #[track_caller]
 fn culebra_dicc_tiene<K: Eq + Hash + Clone, V>(clave: &K, diccionario: &CulebraDiccionario<K, V>) -> bool {
     diccionario.borrow().indice.contains_key(clave)
@@ -1478,24 +1521,126 @@ fn culebra_texto_en(parte: &str, texto: &str) -> bool {
     texto.contains(parte)
 }
 
+/// Cambia las letras de un texto con `cambiar`, pero copia de un golpe cada tramo ASCII,
+/// que en un texto en español es casi todo. `to_lowercase` y `to_uppercase` de Rust solo
+/// toman ese atajo hasta la primera letra que no es ASCII.
+fn culebra_cambiar_letras(
+    texto: &str,
+    ascii: fn(&mut str),
+    cambiar: fn(char, &mut String),
+) -> Rc<str> {
+    let mut resultado = String::with_capacity(texto.len());
+    let mut resto = texto;
+    while !resto.is_empty() {
+        let fin_ascii = resto.bytes().position(|b| !b.is_ascii()).unwrap_or(resto.len());
+        if fin_ascii > 0 {
+            let inicio = resultado.len();
+            resultado.push_str(&resto[..fin_ascii]);
+            ascii(&mut resultado[inicio..]);
+            resto = &resto[fin_ascii..];
+        }
+        if let Some(letra) = resto.chars().next() {
+            cambiar(letra, &mut resultado);
+            resto = &resto[letra.len_utf8()..];
+        }
+    }
+    Rc::from(resultado)
+}
+
 #[track_caller]
 fn culebra_minusculas(texto: &str) -> Rc<str> {
-    Rc::from(texto.to_lowercase())
+    // La sigma mayúscula depende de dónde está en la palabra (σ o ς): eso lo resuelve Rust,
+    // igual que Python.
+    if texto.contains('Σ') {
+        return Rc::from(texto.to_lowercase());
+    }
+    culebra_cambiar_letras(texto, str::make_ascii_lowercase, |letra, resultado| {
+        resultado.extend(letra.to_lowercase())
+    })
 }
 
 #[track_caller]
 fn culebra_mayusculas(texto: &str) -> Rc<str> {
-    Rc::from(texto.to_uppercase())
+    culebra_cambiar_letras(texto, str::make_ascii_uppercase, |letra, resultado| {
+        resultado.extend(letra.to_uppercase())
+    })
+}
+
+/// Los espacios de `str.split()` y `str.strip()` de Python: los de Unicode y, además, los
+/// separadores de control `\x1c` a `\x1f`, que Rust no cuenta como espacio.
+fn culebra_es_espacio(letra: char) -> bool {
+    matches!(
+        letra,
+        '\t'..='\r'
+            | '\x1c'..='\x20'
+            | '\u{85}'
+            | '\u{a0}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200a}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{202f}'
+            | '\u{205f}'
+            | '\u{3000}'
+    )
 }
 
 #[track_caller]
 fn culebra_recortar(texto: &str) -> Rc<str> {
-    Rc::from(texto.trim())
+    Rc::from(texto.trim_matches(culebra_es_espacio))
+}
+
+/// Si el byte puede empezar un espacio: uno ASCII, o el primer byte de los espacios de
+/// Unicode (todos empiezan con 0xC2, 0xE1, 0xE2 o 0xE3). Revisar el byte antes de leer la
+/// letra entera es lo que hace rápido a `separar`.
+const CULEBRA_PUEDE_SER_ESPACIO: [bool; 256] = {
+    let mut tabla = [false; 256];
+    let mut byte = 0;
+    while byte < 256 {
+        tabla[byte] = matches!(byte, 0x09..=0x0d | 0x1c..=0x20 | 0xc2 | 0xe1 | 0xe2 | 0xe3);
+        byte += 1;
+    }
+    tabla
+};
+
+/// El largo en bytes del espacio que empieza en `posicion`, o `None` si ahí no hay uno.
+fn culebra_espacio_en(texto: &str, posicion: usize) -> Option<usize> {
+    if !CULEBRA_PUEDE_SER_ESPACIO[texto.as_bytes()[posicion] as usize] {
+        return None;
+    }
+    let letra = texto[posicion..].chars().next()?;
+    culebra_es_espacio(letra).then(|| letra.len_utf8())
 }
 
 #[track_caller]
 fn culebra_separar(texto: &str) -> CulebraLista<Rc<str>> {
-    culebra_lista(texto.split_whitespace().map(Rc::from).collect())
+    // Una palabra con su espacio mide unos 6 bytes en español: reservar de una vez evita
+    // que la lista crezca varias veces en cada línea.
+    let mut palabras = Vec::with_capacity(texto.len() / 8 + 1);
+    let mut posicion = 0;
+    let mut inicio = None;
+    while posicion < texto.len() {
+        match culebra_espacio_en(texto, posicion) {
+            Some(largo) => {
+                if let Some(desde) = inicio.take() {
+                    palabras.push(Rc::from(&texto[desde..posicion]));
+                }
+                posicion += largo;
+            }
+            None => {
+                inicio.get_or_insert(posicion);
+                posicion += 1;
+                // Los bytes de en medio de una letra nunca empiezan un espacio.
+                while posicion < texto.len() && !texto.is_char_boundary(posicion) {
+                    posicion += 1;
+                }
+            }
+        }
+    }
+    if let Some(desde) = inicio {
+        palabras.push(Rc::from(&texto[desde..]));
+    }
+    culebra_lista(palabras)
 }
 
 #[track_caller]
@@ -2199,7 +2344,9 @@ impl Generador {
                 indice,
                 valor,
             } if matches!(objeto.tipo, Tipo::Diccionario(..)) => {
-                let texto = if usa_actual(valor) {
+                let texto = if let Some(texto) = actualizar_diccionario(objeto, indice, valor) {
+                    texto
+                } else if usa_actual(valor) {
                     format!(
                         "{{ let culebra_objeto = {}; let culebra_i = {}; let culebra_actual = culebra_dicc_leer(culebra_objeto, culebra_i.clone()); let culebra_valor = {}; culebra_dicc_poner(culebra_objeto, culebra_i, culebra_valor); }}",
                         objeto_para_actualizar(objeto),
@@ -2781,6 +2928,137 @@ fn objeto_para_actualizar(objeto: &Expresion) -> String {
     }
 }
 
+/// `d[k] = d.obtener(k, x) + y` y `d[k] += y` con una sola búsqueda en el diccionario, en
+/// lugar de leer y luego poner. Solo cuando todo lo demás son literales y variables: así nada
+/// puede tocar el diccionario mientras está prestado, ni cambia el orden de evaluación.
+fn actualizar_diccionario(
+    objeto: &Expresion,
+    indice: &Expresion,
+    valor: &Expresion,
+) -> Option<String> {
+    let diccionario = nombre_de_variable(objeto)?;
+    if !es_simple(indice, diccionario) {
+        return None;
+    }
+    let destino = format!("&{}, &{}", prestado(objeto), prestado(indice));
+    if usa_actual(valor) {
+        if !es_simple(valor, diccionario) {
+            return None;
+        }
+        return Some(format!(
+            "culebra_dicc_cambiar({destino}, |culebra_actual| {});",
+            expresion_rust(valor)
+        ));
+    }
+    let mut otro = None;
+    let nuevo = sin_obtener(valor, diccionario, indice, &mut otro)?;
+    let otro = otro?;
+    Some(format!(
+        "{{ let culebra_otro = {}; culebra_dicc_actualizar({destino}, culebra_otro, |culebra_actual| {}); }}",
+        expresion_rust(&otro),
+        expresion_rust(&nuevo)
+    ))
+}
+
+fn nombre_de_variable(expresion: &Expresion) -> Option<&str> {
+    match &expresion.forma {
+        FormaExpresion::Variable(nombre)
+        | FormaExpresion::Mover(nombre)
+        | FormaExpresion::Prestado(nombre) => Some(nombre),
+        _ => None,
+    }
+}
+
+/// Si la expresión solo tiene literales, variables distintas del diccionario, operaciones
+/// entre ellos y el valor actual: nada que pueda leer o cambiar el diccionario.
+fn es_simple(expresion: &Expresion, diccionario: &str) -> bool {
+    match &expresion.forma {
+        FormaExpresion::Entero(_)
+        | FormaExpresion::Decimal(_)
+        | FormaExpresion::Booleano(_)
+        | FormaExpresion::Actual => true,
+        FormaExpresion::Texto(partes) => partes
+            .iter()
+            .all(|parte| matches!(parte, Parte::Literal(_))),
+        FormaExpresion::Variable(nombre)
+        | FormaExpresion::Mover(nombre)
+        | FormaExpresion::Prestado(nombre) => nombre != diccionario,
+        FormaExpresion::ADecimal(valor) => es_simple(valor, diccionario),
+        FormaExpresion::Binaria {
+            izquierda, derecha, ..
+        } => es_simple(izquierda, diccionario) && es_simple(derecha, diccionario),
+        _ => false,
+    }
+}
+
+/// La misma clave: la misma variable, se lea como se lea, o el mismo literal.
+fn misma_clave(a: &Expresion, b: &Expresion) -> bool {
+    match (nombre_de_variable(a), nombre_de_variable(b)) {
+        (Some(x), Some(y)) => x == y,
+        (None, None) => a.forma == b.forma,
+        _ => false,
+    }
+}
+
+/// `valor` con su único `diccionario.obtener(indice, otro)` cambiado por el valor actual, y
+/// `otro` aparte. `None` si no hay exactamente uno o si algo más no es simple.
+fn sin_obtener(
+    valor: &Expresion,
+    diccionario: &str,
+    indice: &Expresion,
+    otro: &mut Option<Expresion>,
+) -> Option<Expresion> {
+    match &valor.forma {
+        FormaExpresion::Metodo {
+            objeto,
+            metodo,
+            argumentos,
+        } if metodo == "obtener"
+            && nombre_de_variable(objeto) == Some(diccionario)
+            && otro.is_none() =>
+        {
+            let [clave, por_omision] = argumentos.as_slice() else {
+                return None;
+            };
+            if !misma_clave(clave, indice) || !es_simple(por_omision, diccionario) {
+                return None;
+            }
+            *otro = Some(por_omision.clone());
+            Some(Expresion {
+                tipo: valor.tipo.clone(),
+                forma: FormaExpresion::Actual,
+            })
+        }
+        FormaExpresion::Binaria {
+            operador,
+            izquierda,
+            derecha,
+        } => {
+            let izquierda = sin_obtener(izquierda, diccionario, indice, otro)?;
+            let derecha = sin_obtener(derecha, diccionario, indice, otro)?;
+            Some(Expresion {
+                tipo: valor.tipo.clone(),
+                forma: FormaExpresion::Binaria {
+                    operador: *operador,
+                    izquierda: Box::new(izquierda),
+                    derecha: Box::new(derecha),
+                },
+            })
+        }
+        FormaExpresion::ADecimal(dentro) => Some(Expresion {
+            tipo: valor.tipo.clone(),
+            forma: FormaExpresion::ADecimal(Box::new(sin_obtener(
+                dentro,
+                diccionario,
+                indice,
+                otro,
+            )?)),
+        }),
+        _ if es_simple(valor, diccionario) => Some(valor.clone()),
+        _ => None,
+    }
+}
+
 fn usa_actual(expresion: &Expresion) -> bool {
     match &expresion.forma {
         FormaExpresion::Actual => true,
@@ -3051,8 +3329,31 @@ fn expresion_rust(expresion: &Expresion) -> String {
                 return "println!()".to_string();
             }
             let formato = vec!["{}"; argumentos.len()].join(" ");
-            let valores: Vec<String> = argumentos.iter().map(mostrable).collect();
-            format!("println!(\"{formato}\", {})", valores.join(", "))
+            // Python evalúa todos los argumentos antes de mostrarlos: en
+            // `imprimir(caja.l, crecer(caja))` se ve la lista ya crecida. Mostrar cada valor al
+            // evaluarlo la mostraría antes, así que un valor que se puede cambiar y no es el
+            // último se guarda primero.
+            let cambiable = |argumento: &Expresion| {
+                !argumento.tipo.es_copia() && argumento.tipo != Tipo::Texto
+            };
+            let antes = &argumentos[..argumentos.len() - 1];
+            if !antes.iter().any(cambiable) {
+                let valores: Vec<String> = argumentos.iter().map(mostrable).collect();
+                return format!("println!(\"{formato}\", {})", valores.join(", "));
+            }
+            let mut guardar = String::new();
+            let mut valores = Vec::new();
+            for (i, argumento) in argumentos.iter().enumerate() {
+                let valor = match &argumento.forma {
+                    FormaExpresion::Prestado(nombre) if !argumento.tipo.es_copia() => {
+                        format!("{}.clone()", variable(nombre))
+                    }
+                    _ => expresion_rust(argumento),
+                };
+                let _ = write!(guardar, "let culebra_imprimir_{i} = {valor}; ");
+                valores.push(mostrar_rust(&format!("culebra_imprimir_{i}"), &argumento.tipo));
+            }
+            format!("{{ {guardar}println!(\"{formato}\", {}) }}", valores.join(", "))
         }
         FormaExpresion::ATexto(valor) => match valor.tipo {
             Tipo::Texto => expresion_rust(valor),
@@ -3343,8 +3644,13 @@ fn argumento_rust(argumento: &Expresion, referencia: bool) -> String {
 
 /// Una expresión de Rust que se puede mostrar con `{}` tal como Culebra muestra ese valor.
 fn mostrable(expresion: &Expresion) -> String {
-    let rust = prestado(expresion);
-    match expresion.tipo {
+    mostrar_rust(&prestado(expresion), &expresion.tipo)
+}
+
+/// Como [`mostrable`], para un valor de Rust ya escrito.
+fn mostrar_rust(rust: &str, tipo: &Tipo) -> String {
+    let rust = rust.to_string();
+    match tipo {
         Tipo::Entero | Tipo::Texto => rust,
         Tipo::Decimal => format!("culebra_decimal_a_texto({rust})"),
         Tipo::Booleano => format!("culebra_booleano_a_texto({rust})"),

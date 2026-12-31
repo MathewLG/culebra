@@ -1,0 +1,13 @@
+# separar, recortar, minúsculas y mayúsculas con los mismos espacios y letras que Python.
+función principal():
+    raro = "unodostres cuatro　cinco  seis sieteocho​nueve"
+    partes = raro.separar()
+    imprimir(longitud(partes))
+    imprimir(" | ".unir(partes))
+    imprimir("[" + "	 hola mundo  ".recortar() + "]")
+    imprimir(longitud("".separar()), longitud("".separar()))
+    imprimir("ÁRBOL Ñandú Ünïcode ΣΟΦΟΣ ΟΔΟΣ İstanbul ẞ ǅ".minúsculas())
+    imprimir("straße ǆ ﬁn árbol ñandú σοφός".mayúsculas())
+    imprimir("SOLO ASCII 123".minúsculas(), "solo ascii 123".mayúsculas())
+    palabras = "El perro, el GATO y el Perro".minúsculas().separar()
+    imprimir(palabras)

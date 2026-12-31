@@ -127,12 +127,12 @@ El mismo programa en Culebra y en Python, con la misma salida, medido con [`banc
 |---|---|---|---|---|
 | [spectral-norm](bancos/spectral_norm.clb) (n = 1000) | 0.049 s | 4.48 s | 0.062 s | 90 veces más rápido |
 | [n-body](bancos/nbody.clb) (200,000 pasos) | 0.044 s | 0.64 s | | 14 veces más rápido |
-| [conteo de palabras](tests/programas/conteo_de_palabras.clb) (27 MB) | 0.57 s | 0.73 s | | 1.3 veces más rápido |
-| [palabras al azar](bancos/palabras.clb) (400,000 palabras) | 0.13 s | 0.22 s | | 1.7 veces más rápido |
+| [conteo de palabras](bancos/conteo.clb) (27 MB) | 0.45 s | 0.65 s | | 1.4 veces más rápido |
+| [palabras al azar](bancos/palabras.clb) (400,000 palabras) | 0.12 s | 0.22 s | | 1.8 veces más rápido |
 
 Medido en una máquina de 2 núcleos. Cada cambio que llega a GitHub vuelve a medir los programas de `bancos/` en el trabajo «Rendimiento» de CI, y deja la tabla en su resumen. En spectral-norm, Culebra reparte solo los dos ciclos que multiplican la matriz; con un solo hilo (`CULEBRA_HILOS=1`) tarda 0.068 s. El Rust a mano de la tabla es el de un solo hilo, así que esa comparación favorece a Culebra. n-body no se reparte: cada paso depende del anterior.
 
-En cálculo numérico, Culebra ya cumple la meta del proyecto: al menos 20 veces más rápido que Python y a menos del doble de Rust escrito a mano. Donde abundan los textos y diccionarios, la ventaja es menor. Cada texto nuevo pide memoria, como en Python, aunque los textos cortos se arman con una sola reserva. Los diccionarios usan FxHash en lugar del hash resistente a ataques de Rust.
+En cálculo numérico, Culebra ya cumple la meta del proyecto: al menos 20 veces más rápido que Python y a menos del doble de Rust escrito a mano. Donde abundan los textos y diccionarios, la ventaja es menor. Cada texto nuevo pide memoria, como en Python, aunque los textos cortos se arman con una sola reserva. `minúsculas` y `separar` copian de un golpe los tramos ASCII, y `d[k] = d.obtener(k, 0) + 1` busca la clave una sola vez. En el conteo de palabras, lo que queda es sobre todo pedir y soltar la memoria de cada palabra que da `separar`. `medir.py` prepara el texto de 27 MB del conteo con una semilla fija, así que la cifra se puede repetir.
 
 **Ciclos que acumulan.** Un `para` que termina con `total += valor` (o `-=`, `*=`) también se reparte entre núcleos. Cada hilo calcula los valores de sus vueltas y el hilo principal los acumula en orden. Por eso el resultado es idéntico al de la secuencia, también con `Decimal` (que no se puede reordenar sin cambiar los últimos dígitos) y con un desborde de `Entero`, que sale en la misma vuelta.
 

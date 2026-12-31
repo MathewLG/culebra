@@ -251,6 +251,12 @@ impl Generador {
         self.retorno = None;
         self.linea(0, "función principal():");
         self.ambitos.push(Vec::new());
+        // Un diccionario desde el principio: sin él, casi ningún programa lo actualiza.
+        if self.azar.probabilidad(50) {
+            let nombre = self.nombre_nuevo("v");
+            self.linea(1, &format!("{nombre} = {{\"a\": 1, \"b\": 2}}"));
+            self.declarar(nombre, Tipo::Diccionario, false);
+        }
         self.bloque_azar(1, 4, 8);
         self.ambitos.pop();
         self.salida
@@ -485,12 +491,29 @@ impl Generador {
         let linea = match tipo {
             Tipo::Diccionario => {
                 let clave = self.expresion(Tipo::Texto, 2);
-                match self.azar.hasta(3) {
+                match self.azar.hasta(5) {
                     0 => format!("{nombre}[{clave}] = {}", self.expresion(Tipo::Entero, 2)),
                     1 => format!(
                         "{nombre}[{clave}] = {nombre}.obtener({clave}, 0) + {}",
                         self.expresion(Tipo::Entero, 1)
                     ),
+                    // Con una clave y valores sencillos, el generador de Rust actualiza el
+                    // diccionario con una sola búsqueda.
+                    2 => {
+                        let clave = self.hoja(Tipo::Texto);
+                        let otro = self.hoja(Tipo::Entero);
+                        let operador = *self.azar.elegir(&["+", "-", "*"]);
+                        let valor = self.hoja(Tipo::Entero);
+                        format!(
+                            "{nombre}[{clave}] = {nombre}.obtener({clave}, {otro}) {operador} {valor}"
+                        )
+                    }
+                    3 => {
+                        let operador = *self.azar.elegir(&["+=", "-=", "*=", "//=", "%="]);
+                        let valor =
+                            self.lado_derecho(operador.trim_end_matches('='), Tipo::Entero, 0);
+                        format!("{nombre}[\"a\"] {operador} {valor}")
+                    }
                     _ => {
                         let lista = self.expresion(Tipo::ListaTexto, 1);
                         let descendente = self.expresion(Tipo::Booleano, 1);

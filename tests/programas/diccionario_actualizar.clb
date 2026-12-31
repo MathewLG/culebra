@@ -1,0 +1,40 @@
+# Actualizar un valor de un diccionario: con obtener, con +=, con claves de varios tipos, y
+# cuando el valor nuevo llama a una función que cambia el mismo diccionario.
+función vaciar(d: Diccionario[Texto, Entero]) -> Entero:
+    d.limpiar()
+    regresa 10
+
+función principal():
+    conteos = Diccionario[Texto, Entero]()
+    para palabra en "a b a c b a".separar():
+        conteos[palabra] = conteos.obtener(palabra, 0) + 1
+    imprimir(conteos)
+
+    conteos["a"] = 2 * conteos.obtener("a", 0) - 1
+    conteos["z"] = conteos.obtener("z", 100) // 3
+    paso = 5
+    conteos["b"] += paso
+    conteos["c"] *= 7
+    imprimir(conteos)
+
+    promedios = {1: 1.5}
+    promedios[1] = conteos.obtener("a", 0) + promedios.obtener(1, 0.0) / 2
+    promedios[2] = promedios.obtener(2, 1) / 4
+    imprimir(promedios)
+
+    pares = Diccionario[Tupla[Entero, Entero], Entero]()
+    para i en rango(6):
+        par = (i % 2, i % 3)
+        pares[par] = pares.obtener(par, 0) + i
+    imprimir(pares)
+
+    nombres = {"x": "a"}
+    sufijo = "c"
+    nombres["x"] = nombres.obtener("x", "") + "b" + sufijo
+    nombres["y"] = nombres.obtener("y", "nuevo") + sufijo
+    nombres["x"] += "!"
+    imprimir(nombres)
+
+    # Python lee el valor antes de llamar a vaciar, y pone la clave después.
+    conteos["a"] = conteos.obtener("a", 0) + vaciar(conteos)
+    imprimir(conteos)
